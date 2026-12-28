@@ -8,6 +8,7 @@ knowledge dropping out of the system prompt. Run by ops/run_weekly_tests.ps1, or
     python -m unittest discover -s tests -v
 """
 import asyncio
+import json
 import os
 import re
 import sys
@@ -125,6 +126,256 @@ class SystemPrompt(unittest.TestCase):
         for head in prompt_v2.KNOWLEDGE + prompt_v2.MECHANICS:
             with self.subTest(section=head):
                 self.assertIn(head, advisor_app.SYSTEM_PROMPT_V2)
+
+    def test_v3_is_the_default_and_carries_what_the_app_needs(self):
+        p = " ".join(advisor_app.SYSTEM_PROMPT_V3.split())
+        self.assertNotIn("{{", p)
+        for marker in ("[[Sol Ring]]", "%%IDENTITY:XX%%", "propose_changes", "ask_player", "start_deck",
+                       "BUILD MODE", "@deck", "(Recommander)", "`changed`", "NO two-card combos",
+                       "never drawn, milled or tutored", "Doubling an effect that sets a value"):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, p)
+        self.assertLess(len(p.split()), 3000)  # short is the point: it replaced 12,850 words
+        blocks = advisor_app._cached_system(variant="v3")
+        self.assertTrue(blocks[0]["text"].startswith(advisor_app.SYSTEM_PROMPT_V3))
+
+    def test_v3_details_keep_cards_and_combos(self):
+        from brewbot.advisor import prompt_v3
+        got = prompt_v3.trim_details(
+            "MANA BASE: 38 land sources\nCONCRETE ROLES (x): Draw 9\nMULTI-ROLE CARDS (y): A\n[C] Sol Ring {1}\n"
+            "## Spellbook power read\nCombos detected: 1\n\n(Weigh these signals against x:)\n- B1 stuff\n"
+            "# RULES THAT GOVERN THIS DECK'S INTERACTIONS\nCR 613")
+        for keep in ("38 land sources", "Sol Ring", "Combos detected: 1", "CR 613"):
+            self.assertIn(keep, got)
+        for gone in ("CONCRETE ROLES", "MULTI-ROLE", "B1 stuff"):
+            self.assertNotIn(gone, got)
+
+    def test_both_situation_blocks_build(self):
+        from brewbot.advisor import prompt_v2, prompt_v3
+        deck = {"commander": ["A"], "cards": [{"name": "A", "qty": 1}, {"name": "Forest", "qty": 104}]}
+        tpl = {"targets": {"ramp": 10}, "have": {"ramp": 14}}
+        self.assertIn("cutting down", prompt_v2.situation_block(deck, tpl))
+        short = prompt_v3.situation_block(deck, tpl, "", [])
+        self.assertIn("ramp 14 (target 10)", short)
+        self.assertNotIn("crowded", short)
+
+
+class Refusals(unittest.TestCase):
+    """A refused card comes back only when the deck changed since, once, or when the player names it."""
+
+    @staticmethod
+    def _deck(*names):
+        return {"commander": ["Muldrotha"], "cards": [{"name": n, "qty": 1} for n in names]}
+
+    def _hist(self, *props, note=""):
+        h = [{"role": "user", "text": "hi"}, {"role": "assistant", "text": "a", "proposals": list(props)}]
+        return h + [{"role": "user", "text": "ok", "note": note}]
+
+    def _no(self, **kw):
+        return {"status": "rejected", **kw}
+
+    def test_blocked_until_the_deck_changes(self):
+        from brewbot.advisor import refusals as R
+        no = self._no(add="Bojuka Bog", note="no room")
+        same = R.collect(self._hist(no), self._deck("Forest"))
+        self.assertIn("no room", R.problem("", "Bojuka Bog", "", same))
+        self.assertIn("hasn't changed", R.problem("", "Bojuka Bog", "Crop Rotation", same))  # a made-up change
+        got = R.collect(self._hist(no, note="[Deck edits since your last reply: +Crop Rotation; -Duress]"),
+                        self._deck("Forest", "Crop Rotation"))
+        self.assertIsNone(R.problem("", "Bojuka Bog", "Crop Rotation", got))
+        self.assertIsNone(R.problem("", "Bojuka Bog", "duress", got))
+        self.assertIsNotNone(R.problem("", "Bojuka Bog", "", got))
+        self.assertIsNotNone(R.problem("", "Bojuka Bog", "Sol Ring", got))
+        self.assertIn("+Crop Rotation, -Duress", "\n".join(R.lines(got)))
+
+    def test_second_no_is_final_unless_the_player_asks(self):
+        from brewbot.advisor import refusals as R
+        no = self._no(add="Bojuka Bog")
+        h = self._hist(no, note="[Deck edits since your last reply: +Crop Rotation]")
+        h += [{"role": "assistant", "proposals": [dict(no)]},
+              {"role": "user", "note": "[Deck edits since your last reply: +Expedition Map]"}]
+        got = R.collect(h, self._deck("Crop Rotation", "Expedition Map"))
+        self.assertIn("twice", R.problem("", "Bojuka Bog", "Expedition Map", got))
+        self.assertIsNone(R.problem("", "Bojuka Bog", "", got, "actually, how about bojuka bog?"))
+
+    def test_a_refused_swap_blocks_that_swap(self):
+        from brewbot.advisor import refusals as R
+        deck = self._deck("Sigil of Sleep", "Opt")
+        got = R.collect(self._hist(self._no(cut="Sigil of Sleep", add="Mox Amber")), deck)
+        self.assertIsNotNone(R.problem("Sigil of Sleep", "Mox Amber", "", got))
+        self.assertIsNone(R.problem("Opt", "Mox Amber", "", got))
+        got = R.collect(self._hist(self._no(cut="Sigil of Sleep", add="Mox Amber"),
+                                   self._no(cut="Sigil of Sleep", add="Ponder")), deck)
+        self.assertIsNotNone(R.problem("Sigil of Sleep", "Preordain", "", got))
+
+    def test_settled_refusals_drop_out(self):
+        from brewbot.advisor import refusals as R
+        h = self._hist(self._no(add="Opt"), self._no(cut="Duress"), {"status": "skipped", "add": "Ponder"})
+        self.assertEqual(R.collect(h, self._deck("Opt")), [])
+
+    def test_validator_refuses_it(self):
+        from brewbot.advisor import refusals as R
+        deck = self._deck("Forest", "Duress")
+        got = R.collect(self._hist(self._no(cut="Duress")), deck)
+        shown, refused = run(advisor_app._validate_proposals([{"cut": "Duress", "reason": "x"}], deck, "BGU", got))
+        self.assertEqual(shown, [])
+        self.assertIn("turned down cutting Duress", refused[0])
+
+
+class DeckFacts(unittest.TestCase):
+    """The Ygra misses: the commander's effect on other cards, and reasons given in earlier chats."""
+    DETAILS = "\n".join([
+        '[BG] Ygra, Eater of All {3}{B}{G} - Legendary Creature - Cat [6/6]: Ward. Other creatures are Food artifacts '
+        'in addition to their other types and have "{2}: You gain 3 life."',
+        "[C] Karn, the Great Creator {4} - Legendary Planeswalker: Activated abilities of artifacts your opponents "
+        "control can't be activated.",
+        "[G] Creeping Corrosion {2}{G}{G} - Sorcery: Destroy all artifacts.",
+        "[B] Snuff Out {3}{B} - Instant: Destroy target nonblack creature.",
+        "[G] Treasure Map {2} - Artifact: Create a Treasure artifact token. Search for an artifact card."])
+
+    def test_commander_that_changes_types(self):
+        from brewbot.advisor import deck_facts as F
+        line = "\n".join(F.commander_lines(["Ygra, Eater of All"], self.DETAILS))
+        self.assertIn("Karn, the Great Creator; Creeping Corrosion.", line)
+        self.assertIn("opponents' included", line)
+        self.assertNotIn("Snuff Out", line)
+        self.assertNotIn("Treasure Map", line)
+        self.assertEqual(F.commander_lines(["Karn, the Great Creator"], self.DETAILS), [])
+        ash = ("[G] Ashaya, Soul of the Wild {3}{G}{G} - Legendary Creature [*/*]: Nontoken creatures you control are "
+               "Forest lands in addition to their other types.\n[G] Quirion Ranger {G} - Creature [1/1]: Return a "
+               "Forest you control to its owner's hand: Untap target creature.")
+        line = "\n".join(F.commander_lines(["Ashaya, Soul of the Wild"], ash))
+        self.assertIn("Quirion Ranger", line)
+        self.assertNotIn("opponents", line)
+
+    def test_words_from_earlier_chats(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from brewbot.advisor import deck_facts as F
+        names = ["Ygra, Eater of All", "Karn, the Great Creator", "Forest", "Wild Growth"]
+        deck = {"commander": names[:1], "cards": [{"name": n, "qty": 1} for n in names]}
+        conv = [{"role": "user", "text": "first chat"},
+                {"role": "assistant", "text": "a", "proposals": [
+                    {"cut": names[1], "add": "Skullclamp", "status": "rejected", "note": "Karn shuts off their creatures"},
+                    {"cut": "Gone Card", "add": "Opt", "status": "rejected", "note": "no thanks"},
+                    {"cut": "Forest", "add": "Wild Growth", "status": "rejected", "note": "settled"}]},
+                {"role": "user", "text": "I run wild growth because turn 3 matters. ok"}]
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "a.json").write_text(json.dumps({"deck": deck, "conversation": conv, "updatedAt": 1}), "utf-8")
+            other = {"commander": ["Dina"], "cards": deck["cards"]}
+            (Path(d) / "b.json").write_text(json.dumps({"deck": other, "conversation": conv}), "utf-8")
+            (Path(d) / "c.json").write_text("not json Ygra", "utf-8")
+            got = F.earlier_words(Path(d), deck, [{"role": "user", "text": "new chat"}])
+            self.assertEqual(got.count("Karn shuts off their creatures"), 1)
+            self.assertIn("I run wild growth because turn 3 matters.", got)
+            self.assertNotIn("no thanks", got)
+            self.assertNotIn("settled", got)
+            self.assertEqual(F.earlier_words(Path(d), deck, conv[:1]), "")  # the chat they're in
+            self.assertEqual(F.earlier_words(Path(d) / "none", deck, []), "")
+
+
+from brewbot.analysis import deck_targets  # noqa: E402
+
+
+class ManaFacts(unittest.TestCase):
+    """Commander-on-time odds and what a swap does to them."""
+
+    @staticmethod
+    def _deck(ramp=8, lands=36, cost="{3}{G}{G}", color="G"):
+        c = lambda n, q=1, **k: {"name": n, "qty": q, "sim": {}, "is_land": False, **k}
+        return {"commander": ["Boss"], "cards": [
+            c("Boss", mana_cost=cost, color_identity=["B", "G"]),
+            c("Forest", lands, is_land=True, produced_mana=[color]),
+            *(c(f"Elf {i}", mana_cost="{G}", produced_mana=["G"], sim={"mana": 1, "dork": True}) for i in range(ramp)),
+            c("Wild Growth", mana_cost="{G}", produced_mana=["G"], sim={"mana": 1}),
+            c("Filler", 98 - lands - ramp, mana_cost="{2}")]}
+
+    def test_odds_move_the_right_way(self):
+        from brewbot.analysis import mana_facts as M
+        odds = lambda **k: M.Deck(self._deck(**k), "Boss", 2000).odds()
+        few, many = odds(ramp=2), odds(ramp=14)
+        self.assertLess(few[4], many[4])
+        self.assertLess(few[3], few[5])
+        self.assertEqual(odds(color="B", ramp=0)[5], 0)  # no green source for {G}{G}
+        self.assertFalse(M.Deck(self._deck(color="C"), "Boss", 50).ok)  # no color data: say nothing
+        no_ramp = M.Deck({"commander": ["Boss"], "cards": [c for c in self._deck(ramp=0)["cards"]
+                                                          if c["name"] != "Wild Growth"]}, "Boss", 2000).odds()
+        self.assertEqual((no_ramp[3], no_ramp[4]), (0, 0))  # five mana takes five lands
+        # with no ramp it's a plain draw problem: 5+ lands in 12 cards, and the one mulligan only helps
+        exact = deck_targets.p_at_least(36, 5, 12)
+        self.assertTrue(exact - 0.04 < no_ramp[5] < exact + 0.12, (exact, no_ramp[5]))
+
+    def test_ramp_profiles(self):
+        p = lambda t, text: advisor_app._sim_profile({"type_line": t, "oracle_text": text})
+        self.assertEqual(p("Enchantment \u2014 Aura", "Enchant land\nWhenever enchanted land is tapped for mana, its "
+                           "controller adds an additional {G}."), {"mana": 1})
+        self.assertTrue(p("Legendary Artifact", "{T}: Add one mana of any color among legendary creatures and "
+                          "planeswalkers you control.")["cond"])
+        self.assertTrue(p("Artifact \u2014 Equipment", 'Equipped creature has "{T}: Add one mana of any color."')["cond"])
+        self.assertNotIn("cond", p("Artifact", "{T}: Add {C}{C}."))
+        find = "earch your library for {} and put {} onto the battlefield, then shuffle."
+        self.assertEqual(p("Instant", "As an additional cost to cast this spell, sacrifice a land.\nS"
+                           + find.format("a land card", "that card")), {})
+        self.assertEqual(p("Instant", "As an additional cost to cast this spell, sacrifice a land.\nS"
+                           + find.format("up to two basic land cards", "them"))["ramp_bf"], 1)
+
+    def test_swap_note(self):
+        from brewbot.analysis import mana_facts as M
+        deck = self._deck()
+        self.assertIn("Wild Growth", M.deck_lines(deck)[0])
+        cut = [{"cut": f"Elf {i}", "add": "Opt", "addCard": {"name": "Opt", "mana_cost": "{U}"}} for i in range(4)]
+        self.assertIn("Boss on time goes from", M.swap_note(deck, cut))
+        self.assertEqual(M.swap_note(deck, [{"cut": "Filler", "add": "Opt", "addCard": {"mana_cost": "{U}"}}]), "")
+        self.assertEqual(M.deck_lines({"commander": [], "cards": deck["cards"]}), [])
+
+
+class ShortPromptChat(unittest.TestCase):
+    """/chat end to end with the model call faked: what v3 sends, and that a refusal reaches the validator."""
+
+    def test_chat_sends_the_short_prompt_and_refusals(self):
+        from fastapi.testclient import TestClient
+        A, seen = advisor_app, {}
+
+        async def fake_stream(sid, turn, *a, **kw):
+            seen.update(kw, turn=turn)
+            yield A._sse("done", {})
+
+        async def fake_context(deck, short=False):
+            seen["context_short"] = short
+            return "# CURRENT DECK\nx", "1 Forest", "G"
+
+        saved = {k: getattr(A, k) for k in ("agent_stream", "_deck_context", "_save_chat", "_maybe_learn", "_route_light")}
+
+        async def no_light(*a):
+            return False
+        A.agent_stream, A._deck_context, A._route_light = fake_stream, fake_context, no_light
+        A._save_chat = A._maybe_learn = lambda *a, **k: None
+        A.app.dependency_overrides[A.require_ai] = lambda: None
+        history = [{"role": "user", "text": "tune this"},
+                   {"role": "assistant", "text": "Try a Bog.", "proposals": [
+                       {"add": "Bojuka Bog", "status": "rejected", "note": "no room"}]},
+                   {"role": "user", "text": "what else?", "note": "[Deck edits since your last reply: +Forest]"}]
+        body = {"message": "what else?", "session_id": "regtest-v3", "history": history,
+                "deck": {"commander": ["Omnath"], "cards": [{"name": "Omnath", "qty": 1}, {"name": "Forest", "qty": 99}]}}
+        try:
+            with_default = TestClient(A.app).post("/chat", json=body)
+            self.assertEqual(with_default.status_code, 200)
+            if A.PROMPT_DEFAULT == "v3":
+                self.assertTrue(seen["short"] and seen["context_short"])
+            TestClient(A.app).post("/chat", json={**body, "prompt_variant": "v3"})
+            self.assertTrue(seen["system"][0]["text"].startswith(A.SYSTEM_PROMPT_V3))
+            last = seen["turn"][-1]["content"]
+            last = last if isinstance(last, str) else " ".join(b.get("text", "") for b in last)
+            self.assertIn('adding Bojuka Bog ("no room")', last)
+            self.assertEqual(seen["refused_before"][0]["add"], "Bojuka Bog")
+            TestClient(A.app).post("/chat", json={**body, "prompt_variant": "v2"})
+            self.assertFalse(seen["short"] or seen["context_short"])
+            self.assertTrue(seen["system"][0]["text"].startswith(A.SYSTEM_PROMPT_V2))
+        finally:
+            A.app.dependency_overrides.pop(A.require_ai, None)
+            for k, v in saved.items():
+                setattr(A, k, v)
 
 
 class Rulebreakers(unittest.TestCase):
@@ -690,6 +941,123 @@ class BackendFixesDina(unittest.TestCase):
         p = advisor_app.SYSTEM_PROMPT_V2
         self.assertIn("# GOLDFISH REPORT", p)
         self.assertIn("NO kill turn", p)
+
+
+class CardSorter(unittest.TestCase):
+    def test_what_gets_sorted_and_how_the_answer_is_read(self):
+        import json
+        from brewbot.analysis import card_sorter as S
+        deck = {"commander": ["Ygra, Eater of All"], "cards": [
+            {"name": "Ygra, Eater of All"}, {"name": "Forest", "is_land": True}, {"name": "Ashnod's Altar"}, {"name": "Sol Ring"}]}
+        self.assertEqual(S.sortable(deck), ["Ashnod's Altar", "Sol Ring"])
+        self.assertEqual(S.sortable(deck, ["sol ring", "Not Here"]), ["Sol Ring"])
+        names = S.sortable(deck)
+        text = json.dumps({"cards": [
+            {"n": 1, "main": "Enabler", "also": ["Ramp", "Enabler", "Combo", "Draw"], "why": " sacrifice \n outlet "},
+            {"n": 2, "main": "Rocks", "also": [], "why": ""}, {"n": 9, "main": "Ramp", "also": [], "why": ""}]})
+        self.assertEqual(S.read_answer(text, names),
+                         {"Ashnod's Altar": {"in": ["Enabler", "Ramp", "Combo"], "why": "sacrifice outlet"}})
+        self.assertEqual(S.read_answer('{"cards": [', names), {})
+
+    def test_the_page_knows_every_group(self):
+        from brewbot.analysis import card_sorter as S
+        page = (REPO / "brewbot/web/pages/index.html").with_name("index.dev.html")
+        page = page if page.exists() else page.with_name("index.html")
+        listed = page.read_text("utf-8").split("const DECK_ROLES = [", 1)[1].split("]", 1)[0]
+        for g in S.GROUPS:
+            self.assertIn(f"'{g}'", listed)
+
+
+class CutChoices(unittest.TestCase):
+    """A swap offers several cuts, each checked by itself; the player's must-keep list always wins."""
+    DECK = {"commander": ["Ygra, Eater of All"], "bracket": 3, "intake": {"keep": ["Carrion Feeder"]},
+            "cards": [{"name": n, "qty": 1, "is_land": n == "Bojuka Bog"} for n in
+                      ("Ygra, Eater of All", "Carrion Feeder", "Seedtime", "Cauldron Familiar", "Bojuka Bog")]}
+
+    def check(self, cuts, refused=None, **extra):
+        async def card(name):
+            return {"name": name, "type_line": "Creature", "color_identity": ["B"], "legalities": {"commander": "legal"}}
+        key = advisor_app._deck_to_text(self.DECK)
+        real, advisor_app._resolve_full_card = advisor_app._resolve_full_card, card
+        advisor_app._DECK_DETAILS_CACHE[key] = "**COMBOS IN THE DECK (1)**\n- Cauldron Familiar + X\n**NOT COMBOS** Seedtime"
+        try:
+            ch = {"add": "Blood Artist", "reason": "r", "cut_options": [{"cut": c, "loses": "l"} for c in cuts], **extra}
+            return asyncio.run(advisor_app._validate_proposals([ch], self.DECK, "BG", refused))
+        finally:
+            advisor_app._resolve_full_card = real
+            advisor_app._DECK_DETAILS_CACHE.pop(key, None)
+
+    def test_each_cut_is_checked_and_warned_about(self):
+        shown, _ = self.check(["Seedtime", "Cauldron Familiar", "Bojuka Bog"])
+        self.assertNotIn("cut", shown[0])
+        self.assertEqual([o.get("warn") for o in shown[0]["options"]],
+                         [None, "part of a combo in this deck"])  # a land never goes out for a nonland
+        shown, refused = self.check(["Bojuka Bog"])
+        self.assertFalse(shown)
+        self.assertIn("a land only goes out for another land", refused[0])
+        shown, _ = self.check(["Carrion Feeder", "Ygra, Eater of All", "Seedtime"])
+        self.assertEqual(shown[0]["cut"], "Seedtime")  # the only one left is a plain swap
+        self.assertNotIn("options", shown[0])
+        shown, refused = self.check(["Carrion Feeder"])
+        self.assertFalse(shown)
+        self.assertIn("MUST KEEP", refused[0])
+
+    def test_no_to_the_cuts_is_not_no_to_the_add(self):
+        from brewbot.advisor import refusals
+        offered = [{"cut": "Seedtime"}, {"cut": "Bojuka Bog"}]
+        turn = lambda status: {"role": "assistant", "proposals": [{"add": "Blood Artist", "options": offered, "status": status}]}
+        self.assertEqual(refusals.collect([turn("nocut"), turn("nocut")], self.DECK), [])
+        self.assertTrue(self.check(["Seedtime", "Bojuka Bog"], refusals.collect([turn("nocut")] * 2, self.DECK))[0])
+        self.assertFalse(self.check(["Seedtime", "Bojuka Bog"], refusals.collect([turn("rejected")], self.DECK))[0])
+        self.assertIn("haven't turned the add down", advisor_app._decisions_summary(turn("nocut")))
+        self.assertRegex("Done deciding - accepted 1, rejected 0, keeping Seedtime for good. Take my decisions and reasons "
+                         "into account and keep going.", advisor_app._AUTO_DECISION_RE)
+
+
+class DeckRead(unittest.TestCase):
+    def test_theme_the_commander_never_mentions(self):
+        from brewbot.analysis import card_sorter
+        cards = {"Bard": "Draw two cards instead.", **{f"Card {i}": "Whenever an opponent draws a card, draw a card." for i in range(6)}}
+        text = card_sorter.cares_about(cards, ["Bard"])
+        self.assertIn("opponents doing things", text)
+        self.assertIn("(the commander never mentions this)", text)
+        self.assertEqual(card_sorter.cares_about({"A": "Flying"}, []), "")
+
+    def test_only_cards_in_the_deck_and_only_saved_words(self):
+        from brewbot.analysis import card_sorter
+        got = card_sorter.read_deck(json.dumps({"read": " Wins big. ", "shows": ["seedtime", "Nope"], "questions": [
+            {"card": "Nope", "ask": "?"}, {"card": "Seedtime", "ask": "What is it for?"}]}), ["Seedtime"])
+        self.assertEqual(got, {"text": "Wins big.", "shows": ["Seedtime"], "questions": [{"card": "Seedtime", "ask": "What is it for?"}]})
+        self.assertIsNone(card_sorter.read_deck("not json", ["Seedtime"]))
+        self.assertIn("Seedtime: a second turn", "\n".join(advisor_app._brief_lines({"cardNotes": {"Seedtime": "a second turn"}})))
+        page = next(p for p in (paths.PAGES / "index.dev.html", paths.PAGES / "index.html") if p.exists()).read_text(encoding="utf-8")
+        chat = page[page.index("function deckForChat("):page.index("function deckSnapshot(")]
+        self.assertNotIn("read:", chat)  # an unconfirmed read must not reach the advisor
+
+
+class RulesNotesOnBatches(unittest.TestCase):
+    def test_batch_lookup_carries_the_enters_attacking_note(self):
+        """The advisor sold Hero of Bladehold's tokens as Squall triggers after a batch lookup, which had no note."""
+        from brewbot.rules import rules_hooks
+        got = rules_hooks.tool_notes("[W] Hero of Bladehold {2}{W}{W} - Creature [3/4]: Whenever this creature attacks, "
+                                     "create two 1/1 white Soldier creature tokens that are tapped and attacking.\n"
+                                     "[W] Serra Angel {3}{W}{W} - Creature [4/4]: Flying, vigilance")
+        self.assertIn("Hero of Bladehold: These were never DECLARED", got)
+        self.assertNotIn("Serra Angel", got)
+        app = (paths.ROOT / "brewbot" / "web" / "app.py").read_text(encoding="utf-8")
+        self.assertIn('block.name == "scryfall_get_decklist_details" and args.get("decklist_text") != deck_text', app)
+
+
+class SearchSpread(unittest.TestCase):
+    def test_top_half_then_less_played(self):
+        cards = [{"name": str(i), "edhrec_rank": i * 100} for i in range(1, 301)]
+        got = [c["edhrec_rank"] for c in mtg_tools._spread(cards, 15)]
+        self.assertEqual(got[:8], [100 * i for i in range(1, 9)])
+        self.assertEqual((len(got), got == sorted(got), max(got) <= mtg_tools.SEARCH_DEEPEST), (15, True, True))
+        self.assertGreater(got[-1], 10000)
+        self.assertEqual(len(mtg_tools._spread(cards[:9], 15)), 9)
+        new = cards[:10] + [{"name": "unranked"}] * 10
+        self.assertEqual(len(mtg_tools._spread(new, 15)), 15)
 
 
 if __name__ == "__main__":

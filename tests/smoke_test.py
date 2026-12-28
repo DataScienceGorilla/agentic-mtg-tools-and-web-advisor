@@ -22,8 +22,8 @@ PY_FILES = sorted(p.relative_to(REPO).as_posix() for p in (REPO / "brewbot").rgl
 UI_MARKERS = ["function send(", "function renderDeck(", "function initChats(", "initChats();",
               "function deckForChat(", "const UI_VERSION = '__UI_VERSION__'", "function openIntake(", "function startDeckCard(", "function startBuild(", "function buildPanel(", "function activeDecisionEntry(",
               "function renderTurnExtras(", "function acceptProposal(", "function openWelcome(", "function startTour(", "function syncChats(", "function openProfile(",
-              "function reconsiderProposal(", "function stillOpenNote(", "function planPanel(",
-              "function jobGroups(", "function setCardJob(", "function computePlan(", "</html>"]
+              "function reconsiderProposal(", "function stillOpenNote(", "function planAsk(",
+              "function setRole(", "function sortDeck(", "function cutPicker(", "function neverCut(", "function readAsk(", "</html>"]
 
 failures = []
 
@@ -198,9 +198,8 @@ def main():
          {"cut": "Skullclamp", "reason": "r"}], pdeck, "R"))
     check("proposals: valid swap shown; off-color add + must-keep cut refused",
           len(shown) == 1 and shown[0].get("add") == "Goblin Warchief" and len(refused) == 2, str(refused))
-    r = c.post("/deck/insight", json={"deck": pdeck})
-    check("/deck/insight (small list -> no plan, no AI call)", r.status_code == 200 and (r.json().get("ready") is False or r.json().get("skipped") is True),
-          r.text[:120])
+    r = c.post("/deck/sort", json={"deck": pdeck})
+    check("/deck/sort is closed to accounts without the advisor (no AI call)", r.status_code == 403, r.text[:120])
     many = "\n".join(f"1x Card {i} (set) {i} [Other]" for i in range(16))
     check("'1x' pastes route to the review model", a.pick_model(many)[0] == a.REVIEW_MODEL)
 

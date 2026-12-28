@@ -11,6 +11,9 @@ SOURCES = [
         "name": "Rebel Lily",
         "author": "Rebel Lily",
         "channel_url": "https://www.youtube.com/@RebellLily/videos",
+        # deckbuilding essays only: drop played games and a goldfishing session
+        "exclude_title": ["Shocking Gameplay", "Commander Battle", "Battle Royale",
+                          "Epic Commander Game", "Dragon STORM"],
     },
     {
         # The Magic Mirror Podcast is published on this channel too, so this one
@@ -18,11 +21,13 @@ SOURCES = [
         "name": "The Trinket Mage",
         "author": "The Trinket Mage",
         "channel_url": "https://www.youtube.com/@thetrinketmage/videos",
+        "exclude_title": ["Commander Connect"],  # gameplay series
     },
     {
         "name": "3/3 Elk",
         "author": "3/3 Elk",
         "channel_url": "https://www.youtube.com/@33elk/videos",
+        "exclude_title": ["Cube Draft", "Vintage Cube Run"],  # recorded draft matches
     },
     {
         "name": "Salubrious Snail",
@@ -46,9 +51,10 @@ SOURCES = [
         "name": "The Command Zone",
         "author": "The Command Zone",
         "channel_url": "https://www.youtube.com/@commandcast/videos",
-        # "Command Zone <n>" (older eps drop the "The"); does not match Game
-        # Knights / Extra Turns / "Commander", so it's the podcast only.
+        # Older eps drop the "The", so match "Command Zone". A few Extra Turns games name
+        # the show too; "| Extra Turns" drops those but keeps podcast eps that discuss it.
         "include_title": ["Command Zone"],
+        "exclude_title": ["| Extra Turns"],
     },
     {
         # Builds commander decks professionally (deck techs, building guides, bracket
@@ -62,5 +68,19 @@ SOURCES = [
                           "Brain Crusade", "Subsistence", "Buried Up", "UberDanger", "Commission",
                           "Guitar", "Riff", "Song", "[Ache]", "Grim", "Hordville", "CHANNEL REVAMP",
                           "working w/ label", "DefCat - "],
+    },
+    {
+        # Deckbuilding essays. Also the author of the "BDD" guide behind the plan targets.
+        "name": "Based Deck Department",
+        "author": "Based Deck Department",
+        "channel_url": "https://www.youtube.com/@BasedDeckDept/videos",
+    },
+    {
+        # Reviews of viewers' decks, cut from MaldHound's streams. The main channel
+        # (@maldhound) is mostly raw streams and roasts, so it isn't ingested.
+        "name": "MaldhoundVODs",
+        "author": "MaldHound",
+        "channel_url": "https://www.youtube.com/@VODHound/videos",
+        "exclude_title": ["Slay the Spire", "Prerelease", "Translating League", "Reddit Simulator"],
     },
 ]

@@ -11,7 +11,7 @@ the advisor reads as a deckbuilding advisor helping the player build, not a chat
 
 v2 is ASSEMBLED FROM v1's own sections (matched by heading), so edits to v1's rules carry over; only
 the opening, INTAKE, STYLE and DECKBUILDING FRAMEWORK sections are replaced. A/B: /chat takes
-"prompt_variant" ("v1" | "v2"); ADVISOR_PROMPT_DEFAULT sets the default (v1).
+"prompt_variant" ("v1" | "v2" | "v3"); ADVISOR_PROMPT_DEFAULT sets the default (v3, see prompt_v3.py).
 """
 import re
 
@@ -120,9 +120,8 @@ def _num(x, d=0):
         return d
 
 
-def situation_block(deck: dict | None, template: dict | None, note: str = "") -> str:
-    """The [SITUATION] block for the player's latest message: build stage, what changed since the last
-    reply (the editor's own note), and the Template panel's numbers as the client computed them."""
+def stage(deck: dict | None) -> tuple[str, str]:
+    """(stage key, a line describing it) for the deck in the editor."""
     deck = deck if isinstance(deck, dict) else {}
     cards = [c for c in deck.get("cards") or [] if isinstance(c, dict)]
     total = sum(max(1, _num(c.get("qty"), 1)) for c in cards)
@@ -146,6 +145,15 @@ def situation_block(deck: dict | None, template: dict | None, note: str = "") ->
         stage, line = "cutting", f"Over by {total - 100} ({total}/100) - cutting down."
     if building:
         line += " Guided build mode is on."
+    return stage, line
+
+
+def situation_block(deck: dict | None, template: dict | None, note: str = "") -> str:
+    """The [SITUATION] block for the player's latest message: build stage, what changed since the last
+    reply (the editor's own note), and the Template panel's numbers as the client computed them."""
+    deck = deck if isinstance(deck, dict) else {}
+    cards = [c for c in deck.get("cards") or [] if isinstance(c, dict)]
+    stage_key, line = stage(deck)
     out = ["[SITUATION - from the player's deck editor this turn; the player doesn't see this]",
            f"- Stage: {line}"]
 
@@ -190,5 +198,5 @@ def situation_block(deck: dict | None, template: dict | None, note: str = "") ->
                     marks.append(f"MV {'7+' if i == 7 else i}: {n} vs ~{w} ({'crowded' if n > w else 'thin'})")
             if marks:
                 out.append("- Curve vs suggested: " + "; ".join(marks))
-    out.append(f"- What usually helps most here: {_STAGE_HINT[stage]}")
+    out.append(f"- What usually helps most here: {_STAGE_HINT[stage_key]}")
     return "\n".join(out)

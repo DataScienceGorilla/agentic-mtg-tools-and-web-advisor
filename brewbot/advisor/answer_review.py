@@ -120,7 +120,9 @@ async def review(aclient, answer: str, deck_block: str, messages: list, proposal
     if not answer.strip() or not deck_block.strip():
         return [], 0.0
     props = "; ".join(" / ".join(x for x in (f"cut {p.get('cut')}" if p.get("cut") else "",
-                                              f"add {p.get('add')}" if p.get("add") else "") if x)
+                                              f"add {p.get('add')}" if p.get("add") else "",
+                                              "cutting one of " + ", ".join(o["cut"] for o in p["options"])
+                                              if p.get("options") and not p.get("cut") else "") if x)
                       for p in proposals or []) or "none"
     prompt = (f"{deck_block[:MAX_DECK_CHARS]}\n\n# EARLIER IN THE CONVERSATION\n{_history_tail(messages) or '(none)'}"
               f"\n\n# THE PLAYER'S LATEST MESSAGE (with the editor's notes)\n{_last_user(messages)}"

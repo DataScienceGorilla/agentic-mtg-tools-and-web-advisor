@@ -87,6 +87,15 @@ BRACKETS = {
 }
 DEFAULT_BRACKET = 3
 
+# What "better" means at each bracket, in the player's own terms (2026-12-27)
+GOALS = {
+    1: "do its thing; the way to fail is spinning its wheels and doing nothing",
+    2: "do its thing; the way to fail is spinning its wheels and doing nothing",
+    3: "turn its plan into a win consistently",
+    4: "win faster while stopping other players' wins",
+    5: "win as fast as possible with the best interaction there is; oppressive plans are fine",
+}
+
 
 def window(bracket) -> tuple[int, int] | None:
     """The turns games at this bracket are usually won in: "~N turns of setup before anyone loses" means N

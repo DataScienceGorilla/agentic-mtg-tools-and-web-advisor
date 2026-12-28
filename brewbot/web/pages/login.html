@@ -6,6 +6,20 @@
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f1e8cf' stroke='%23d2c39c' stroke-width='2'/%3E%3Cpath d='M25 9h14M28 9v15L15 46a6 6 0 0 0 5 9h24a6 6 0 0 0 5-9L36 24V9' fill='none' stroke='%234a1d87' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M19.5 41h25L49 48.5A4 4 0 0 1 45.5 54h-27A4 4 0 0 1 15 48.5z' fill='%234a1d87'/%3E%3Ccircle cx='29' cy='35' r='2.2' fill='%234a1d87'/%3E%3Ccircle cx='35' cy='30' r='1.6' fill='%234a1d87'/%3E%3C/svg%3E" />
 <title>Sign in · Brew Bot</title>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600&family=IM+Fell+English&family=Karla:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+// Light / Dark / Auto (the app's ⚙ menu), set before the first paint so a dark page never flashes light.
+(function () {
+  const device = matchMedia('(prefers-color-scheme: dark)');
+  window.applyTheme = function () {
+    let t = 'light';
+    try { t = JSON.parse(localStorage.getItem('brewbot_prefs_v1') || '{}').theme || 'light'; } catch (e) {}
+    document.documentElement.dataset.theme = t === 'dark' || (t === 'auto' && device.matches) ? 'dark' : 'light';
+  };
+  applyTheme();
+  device.addEventListener('change', applyTheme);
+  window.addEventListener('storage', applyTheme);  // changed in another tab
+})();
+</script>
 <style>
   :root {
     --bg: #f1e8cf;
@@ -42,7 +56,7 @@
   input:focus { border-color: var(--accent); }
   button {
     width: 100%; margin-top: 22px; padding: 11px; font: inherit; font-weight: 600;
-    color: #f7f0db; background: var(--accent); border: 0; border-radius: 2px; cursor: pointer;
+    color: var(--on-accent, #f7f0db); background: var(--accent); border: 0; border-radius: 2px; cursor: pointer;
   }
   button:hover { filter: brightness(1.08); }
   .alt { margin-top: 16px; text-align: center; font-size: 13px; color: var(--muted); }
@@ -71,6 +85,20 @@
   input:focus { border-color: var(--ink-line); }
   button { border: 1.5px solid var(--ink-strong); border-radius: 3px; box-shadow: 2px 2px 0 var(--ink-strong); }
   button:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--ink-strong); }
+
+  /* Dark mode (matches the app's; see index.html) */
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #17120d; --panel: #211a13; --panel-2: #2e251b; --border: #4d3e2c;
+    --text: #e6d8b9; --muted: #b3a07e; --ink-line: #7a6344; --ink-strong: #f5e9cb;
+    --accent: #b99df2; --on-accent: #1c1230;
+    --danger: #f09a8f;
+    --paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .85 0 0 0 0 .7 0 0 0 0 .45 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1600' height='1000' preserveAspectRatio='none'%3E%3Cfilter id='s' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.006' numOctaves='4' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .3 0 0 0 0 .1 0 0 0 .18 -.07'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23s)'/%3E%3C/svg%3E") center / 100% 100% no-repeat,
+             radial-gradient(ellipse at 50% 40%, transparent 55%, rgba(0, 0, 0, .4) 100%);
+  }
+  [data-theme="dark"] .card { box-shadow: 0 0 0 4px var(--panel), 0 0 0 5.5px var(--ink-line), 6px 6px 0 5.5px rgba(0, 0, 0, .45); }
+  [data-theme="dark"] button { border-color: var(--ink-line); box-shadow: 2px 2px 0 var(--ink-line); }
+  [data-theme="dark"] button:active { box-shadow: 1px 1px 0 var(--ink-line); }
 </style>
 </head>
 <body>

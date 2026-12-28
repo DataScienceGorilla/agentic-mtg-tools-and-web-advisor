@@ -41,9 +41,9 @@ load_dotenv()
 
 from brewbot.rules import rules_hooks  # exact CR text for a deck's tricky interactions
 from brewbot.analysis import deck_insight  # computed deck analysis (card facts + one plan call + counting)
-from brewbot.analysis import deck_checks
+from brewbot.analysis import card_sorter, deck_checks, mana_facts
 from brewbot.rules import brackets  # bracket rules, Game Changers by category, ban fixes
-from brewbot.advisor import answer_review
+from brewbot.advisor import answer_review, deck_facts, refusals
 from brewbot.analysis import card_power  # combo-completion and color-source checks given to the model as facts
 from brewbot.web import accounts  # self-service accounts (after load_dotenv: reads ADVISOR_ACCOUNTS_FILE)
 
@@ -93,6 +93,7 @@ COST_MODE = (os.getenv("ADVISOR_COST_MODE") or "full").strip().lower()
 if COST_MODE not in ("off", "cache", "full"):
     COST_MODE = "full"
 LIGHT_MODEL = "claude-haiku-5-5"   # $0.10/$0.50 per MTok; adaptive thinking on by default (effort medium)
+SORT_MODEL = LIGHT_MODEL  # groups the deck view by what each card does in the deck
 LIGHT_EXTRA: dict = {}
 ROUTER_MODEL = "claude-haiku-5-5"
 if COST_MODE != "off":
@@ -863,9 +864,15 @@ SYSTEM_PROMPT += (
 # test; "v1" brings Classic back for everyone).
 from brewbot.advisor import prompt_v2
 SYSTEM_PROMPT_V2 = prompt_v2.build(SYSTEM_PROMPT)
-PROMPT_DEFAULT = os.environ.get("ADVISOR_PROMPT_DEFAULT", "v2")
-if PROMPT_DEFAULT not in ("v1", "v2"):
-    PROMPT_DEFAULT = "v2"
+# v3 ("short", prompt_v3.py): one page on how to judge a card plus what the app needs, a deck block
+# without the computed verdicts, and no second read of the reply. The default since 2026-12-25;
+# ADVISOR_PROMPT_DEFAULT=v2 goes back.
+from brewbot.advisor import prompt_v3
+SYSTEM_PROMPT_V3 = prompt_v3.build(brackets.rules_text())
+SYSTEM_PROMPTS = {"v1": SYSTEM_PROMPT, "v2": SYSTEM_PROMPT_V2, "v3": SYSTEM_PROMPT_V3}
+PROMPT_DEFAULT = os.environ.get("ADVISOR_PROMPT_DEFAULT", "v3")
+if PROMPT_DEFAULT not in SYSTEM_PROMPTS:
+    PROMPT_DEFAULT = "v3"
 
 # =============================================================================
 # THEORY CORPUS (deckbuilding_search tool) - lazy loaded, mirrors rules pattern
@@ -1196,7 +1203,7 @@ def _cached_system(memory_block: str = "", deck_block: str = "", profile_block: 
     turns -> deck, which changes on edits). An edit re-caches only what follows it. The profile
     gets no breakpoint of its own (the API allows 4: prompt, memory, deck, last message); the
     next breakpoint caches it as part of the prefix."""
-    blocks = [{"type": "text", "text": (SYSTEM_PROMPT_V2 if variant == "v2" else SYSTEM_PROMPT) + FORMAT_LISTS_TEXT,
+    blocks = [{"type": "text", "text": SYSTEM_PROMPTS[variant] + FORMAT_LISTS_TEXT,
                "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
     if profile_block:
         blocks.append({"type": "text", "text": profile_block})
@@ -1389,10 +1396,33 @@ UI_TOOLS = [
                         "type": "object",
                         "properties": {
                             "add": {"type": "string", "description": "Exact card name to add (omit for a pure cut)."},
-                            "cut": {"type": "string", "description": "Exact name of a card in the deck to cut (omit for a pure add)."},
+                            "cut": {"type": "string", "description": (
+                                "Exact name of a card in the deck to cut. Only for a cut without an add, or when the "
+                                "player named the card to cut; otherwise a swap uses cut_options.")},
+                            "cut_options": {
+                                "type": "array", "minItems": 2, "maxItems": 3,
+                                "description": (
+                                    "For a swap: 2-3 cards the player could cut for this add, best cut first. They "
+                                    "pick one. A land only for a land. Don't offer the same card for two adds."),
+                                "items": {
+                                    "type": "object", "required": ["cut", "loses"],
+                                    "properties": {
+                                        "cut": {"type": "string", "description": "Exact name of a card in the deck."},
+                                        "loses": {"type": "string", "description": (
+                                            "One short sentence: what this deck loses without it, honestly. Before "
+                                            "calling a card slow, conditional or unreliable, name the cards here "
+                                            "that turn it on.")},
+                                    },
+                                },
+                            },
                             "qty": {"type": "integer", "minimum": 1, "maximum": 40,
                                     "description": "Copies to add - only for basic lands (and other any-number cards)."},
-                            "reason": {"type": "string", "description": "One or two sentences: why, in this deck."},
+                            "reason": {"type": "string", "description": (
+                                "One or two sentences: why, in this deck. For an add, name the cards or the theme here "
+                                "that make it good. For a cut, say what the deck loses.")},
+                            "changed": {"type": "string", "description": (
+                                "Only to bring back something the player turned down: the exact name of the card "
+                                "added to or cut from the deck since then that makes it better now.")},
                         },
                         "required": ["reason"],
                     },
@@ -1470,28 +1500,98 @@ def _deck_card_index(deck: dict | None) -> dict[str, str]:
     return idx
 
 
-async def _validate_proposals(changes: list, deck: dict | None, identity: str | None) -> tuple[list, list]:
+def _combo_text(deck: dict) -> str:
+    """The deck's complete combos from the combo check that ran with its card details, or ""."""
+    text = _DECK_DETAILS_CACHE.get(_deck_to_text(deck)) or ""
+    return text.partition("**COMBOS IN THE DECK")[2].partition("**NOT COMBOS")[0].partition("## Spellbook")[0]
+
+
+def _cut_options(item: dict, options: list, cut_card, refused_before: list | None, changed: str, player_message: str,
+                 deck: dict) -> str | None:
+    """Check each cut offered for item["add"] by itself. Two or more good ones become item["options"], a single
+    one the plain item["cut"]. Returns why the swap can't be shown when none is left."""
+    combos = _combo_text(deck)
+    lands = {c["name"] for c in deck.get("cards") or [] if isinstance(c, dict) and c.get("is_land") and c.get("name")}
+    cmdrs = {str(c).lower() for c in deck.get("commander") or []}
+    good, bad = [], []
+    for o in options:
+        canon, why = cut_card(str(o["cut"]).strip())
+        if canon and canon.lower() in cmdrs:
+            why = f"cut '{canon}': it's the commander"
+        if canon in lands and not why and not (item.get("addCard") or {}).get("is_land"):
+            why = (f"cut '{canon}' for '{item['add']}': a land only goes out for another land. Offer nonland "
+                   "cards, or drop this add. Don't split it into a land cut and an add")
+        if canon and not why and refused_before:
+            why = refusals.problem(canon, item["add"], changed, refused_before, player_message)
+        if why:
+            bad.append(why)
+        elif canon not in [g["cut"] for g in good]:
+            warn = []
+            if canon.split(" // ")[0] in combos:
+                warn.append("part of a combo in this deck")
+            good.append({"cut": canon, "loses": " ".join(str(o.get("loses") or "").split())[:240],
+                         **({"warn": ", ".join(warn)} if warn else {})})
+    if not good:
+        return "; ".join(dict.fromkeys(bad)) or f"add '{item['add']}': no cut to offer"
+    if len(good) == 1:
+        item["cut"] = good[0]["cut"]
+        if good[0]["loses"]:
+            item["reason"] = f"{item['reason']} Without {good[0]['cut']}: {good[0]['loses']}".strip()
+    else:
+        item["options"] = good
+    return None
+
+
+def _what_changes(p: dict) -> str:
+    """'cut X / add Y', or the add with the cuts offered for it while none is picked."""
+    add = p.get("add") or ""
+    rows = [f"cut {p['cut']}" if p.get("cut") else "",
+            (f"add {p.get('qty')}x {add}" if (p.get("qty") or 1) > 1 else f"add {add}") if add else ""]
+    offered = [str(o.get("cut")) for o in p.get("options") or [] if isinstance(o, dict) and o.get("cut")]
+    if offered and not p.get("cut"):
+        rows.append("cutting one of: " + ", ".join(offered))
+    return " / ".join(x for x in rows if x)
+
+
+async def _validate_proposals(changes: list, deck: dict | None, identity: str | None,
+                              refused_before: list | None = None, player_message: str = "") -> tuple[list, list]:
     """(shown, refused). shown items carry display data for the page; refused carry reasons
     for the model. Cards to add are resolved (fuzzy) and must be commander-legal, in color
-    identity and not already in the deck; cuts must be in the deck and not must-keep."""
+    identity and not already in the deck; cuts must be in the deck and not must-keep. Something the
+    player turned down only comes back when the deck has changed since (see refusals.py). A swap can
+    offer several cuts (item["options"], no item["cut"]): the player picks one on the page."""
     idx = _deck_card_index(deck)
     keep = {k.lower() for k in ((deck or {}).get("intake") or {}).get("keep") or []}
     allowed = set(identity or "") - {"C"} if identity else None
     shown, refused = [], []
+
+    def cut_card(name: str) -> tuple[str, str | None]:
+        """(the card's name in the deck, or "") and why it can't be cut."""
+        canon = idx.get(name.lower()) or idx.get(_collection_name(name).lower())
+        if not canon:
+            return "", f"cut '{name}': not in the deck"
+        if canon.lower() in keep:
+            return "", f"cut '{canon}': it's on the player's MUST KEEP list"
+        return canon, None
+
     for ch in (changes or [])[:10]:
+        if not isinstance(ch, dict):
+            continue
         add_name, cut_name = (ch.get("add") or "").strip(), (ch.get("cut") or "").strip()
+        options = [o for o in ch.get("cut_options") or [] if isinstance(o, dict) and str(o.get("cut") or "").strip()][:3]
+        if options and add_name:
+            cut_name = ""  # the options are the cut
+        elif options and not cut_name:
+            refused.append("cut_options needs an add; propose a plain cut with 'cut'")
+            continue
         reason = " ".join(str(ch.get("reason") or "").split())[:400]
         if not add_name and not cut_name:
             continue
         item = {"id": uuid.uuid4().hex[:8], "reason": reason, "status": "pending"}
         problem = None
         if cut_name:
-            canon = idx.get(cut_name.lower()) or idx.get(_collection_name(cut_name).lower())
-            if not canon:
-                problem = f"cut '{cut_name}': not in the deck"
-            elif canon.lower() in keep:
-                problem = f"cut '{canon}': it's on the player's MUST KEEP list"
-            else:
+            canon, problem = cut_card(cut_name)
+            if canon:
                 item["cut"] = canon
         if not problem and add_name:
             card = await _resolve_full_card(add_name)
@@ -1518,6 +1618,11 @@ async def _validate_proposals(changes: list, deck: dict | None, identity: str | 
                     item["addCard"] = {k: slim.get(k) for k in ("name", "image", "image_back", "type_line", "mana_cost",
                                                                 "color_identity", "game_changer", "scryfall_uri",
                                                                 "cmc", "is_land", "produced_mana", "sim")}
+        if not problem and options and add_name:
+            problem = _cut_options(item, options, cut_card, refused_before, str(ch.get("changed") or ""), player_message, deck)
+        elif not problem and refused_before:
+            problem = refusals.problem(item.get("cut", ""), item.get("add", ""), str(ch.get("changed") or ""),
+                                       refused_before, player_message)
         if problem:
             refused.append(problem)
         else:
@@ -1594,6 +1699,9 @@ def _brief_lines(intake) -> list[str]:
             ("MUST KEEP (never suggest cutting)", items(intake.get("keep"))),
             ("AVOID (don't recommend)", "; ".join(x for x in (items(intake.get("avoid")),
                                                               clip(intake.get("avoidNote") or "")) if x)),
+            ("What they said single cards are for", "; ".join(
+                f"{clip(k, 80)}: {clip(v, 200)}" for k, v in list((intake.get("cardNotes") or {}).items())[:20] if v)
+             if isinstance(intake.get("cardNotes"), dict) else ""),
             ("Budget", clip(intake.get("budget") or "", 120)),
             ("Playgroup / other notes", clip(intake.get("notes") or ""))]
     rows = [f"- {k}: {v}" for k, v in rows if v]
@@ -1932,8 +2040,20 @@ async def _insight_lines(deck: dict, deck_text: str, details: str = "") -> list[
     return deck_insight.context_lines(_with_overrides(deck, a))
 
 
-async def _deck_context(deck) -> tuple[str, str, str | None]:
-    """(CURRENT DECK block, canonical deck text, commander identity) - empty when no deck."""
+async def _earlier_words(user: str, deck: dict, history: list | None) -> str:
+    """What the player said about this deck in earlier chats; an extra, so it never breaks a turn."""
+    if not user:
+        return ""
+    try:
+        return await asyncio.to_thread(deck_facts.earlier_words, USER_CHATS_DIR / _user_slug(user), deck, history)
+    except Exception as e:  # noqa: BLE001
+        log_activity(f"EARLIER failed: {str(e)[:200]}")
+        return ""
+
+
+async def _deck_context(deck, short: bool = False) -> tuple[str, str, str | None]:
+    """(CURRENT DECK block, canonical deck text, commander identity) - empty when no deck. `short` is
+    prompt v3's block: the facts, without the computed deck analysis and role tallies."""
     if not isinstance(deck, dict) or not deck.get("cards"):
         return "", "", None
     deck_text = _deck_to_text(deck)
@@ -1969,6 +2089,8 @@ async def _deck_context(deck) -> tuple[str, str, str | None]:
         f"Commander: {' + '.join(cmdrs) if cmdrs else 'NOT SET in the editor - infer it from the conversation or ask'}",
         f"Target bracket: {bracket if bracket else 'not set'} | Cards: {total}",
     ]
+    if short and str(bracket or "").isdigit() and int(bracket) in brackets.GOALS:
+        lines.append(f"What a better deck means at this bracket: {brackets.GOALS[int(bracket)]}.")
     overrides = [f"{c['name']} -> {c['role']}" for c in cards if c.get("role")]
     if overrides:
         lines.append("Player-assigned roles (their read of the deck - respect it): " + "; ".join(sorted(overrides)))
@@ -1980,8 +2102,9 @@ async def _deck_context(deck) -> tuple[str, str, str | None]:
     jobs = [f"{c['name']} -> {_jobs_of(c['job'])}"
             for c in cards if isinstance(c.get("job"), (str, list)) and c.get("job") is not None and c.get("job") != ""]
     if jobs:
-        lines.append("Player-assigned plan jobs (the jobs they say the card does here - the DECK ANALYSIS counts "
-                     "below already use these, the same numbers their deck panel shows): " + "; ".join(sorted(jobs)))
+        lines.append(("Player-assigned jobs" if short else "Player-assigned plan jobs") + " (the jobs they say the card does here"
+                     + ("" if short else " - the DECK ANALYSIS counts below already use these, the same numbers "
+                                         "their deck panel shows") + "): " + "; ".join(sorted(jobs)))
     tagged = [f"{c['name']} #{' #'.join(c['tags'])}" for c in cards if c.get("tags")]
     if tagged:
         lines.append("Player tags: " + "; ".join(sorted(tagged)))
@@ -1996,7 +2119,17 @@ async def _deck_context(deck) -> tuple[str, str, str | None]:
     lines += await _companion_and_stats_lines(deck)
     lines += deck_checks.color_lines(cards, _deck_identity(deck) or "")
     lines += _build_lines(deck)
-    lines += await _insight_lines(deck, deck_text, details)  # computed deck analysis (coverage, lines, odds)
+    if short:
+        lines = [ln.replace(" (see SYSTEMS & OVERLAP)", "") for ln in lines]
+        details = prompt_v3.trim_details(details)
+        lines += deck_facts.commander_lines(cmdrs, details)
+        if not _building(deck):
+            try:
+                lines += await asyncio.to_thread(mana_facts.deck_lines, await _fresh_mana_deck(deck))
+            except Exception as e:  # noqa: BLE001 - an extra; never break the turn
+                log_activity(f"MANA facts failed: {str(e)[:200]}")
+    else:
+        lines += await _insight_lines(deck, deck_text, details)  # computed deck analysis (coverage, lines, odds)
     lines += ["", "Decklist:", deck_text, "", details]
     return "\n".join(lines), deck_text, _deck_identity(deck)
 
@@ -2015,13 +2148,15 @@ def _decisions_summary(m: dict) -> str:
                 "unsure": "UNDECIDED CUT - they're not sure about cutting it; it stays in the deck. Weigh it "
                           "again later or offer another cut for that slot",
                 "superseded": "REPLACED - they asked you to reconsider and your re-proposal replaced it",
+                "nocut": "NO CUT FITS - they haven't turned the add down; none of the cuts you offered for it was right. "
+                         "Don't offer those cuts again; you may bring the add back with different ones",
+                "protected": "KEEP THAT CARD - they put the card you wanted to cut on their must-keep list. They "
+                             "haven't turned the add down",
                 "withdrawn": "WITHDRAWN - they pushed back and you agreed to drop it",
                 "pending": "still open - they haven't decided it yet; don't re-propose it"}
         rows = []
         for p in props:
-            what = " / ".join(x for x in (f"cut {p.get('cut')}" if p.get("cut") else "",
-                                          (f"add {p.get('qty')}x {p.get('add')}" if (p.get("qty") or 1) > 1
-                                           else f"add {p.get('add')}") if p.get("add") else "") if x)
+            what = _what_changes(p)
             why = " ".join(str(p.get("note") or "").split())[:240]
             rc = p.get("reconsider") if isinstance(p.get("reconsider"), dict) else None
             pushed = ""
@@ -2119,7 +2254,8 @@ def _cache_last(messages: list) -> list:
 
 async def agent_stream(session_id: str, messages: list, model: str = REVIEW_MODEL, extra: dict = None,
                        system: list | None = None, deck_text: str = "", deck_identity: str | None = None,
-                       deck: dict | None = None, user: str = "", deck_block: str = ""):
+                       deck: dict | None = None, user: str = "", deck_block: str = "", short: bool = False,
+                       refused_before: list | None = None, player_message: str = ""):
     convo = list(messages)  # the conversation as it came in, before tool turns are appended (for the review)
     proposals_shown: list = []
     if extra is None:
@@ -2245,18 +2381,29 @@ async def agent_stream(session_id: str, messages: list, model: str = REVIEW_MODE
                                                     "be shown. If they're building a new deck, call start_deck "
                                                     "first; otherwise give your suggestions in prose.")
                             continue
-                        shown, refused = await _validate_proposals((block.input or {}).get("changes"), deck, deck_identity)
+                        shown, refused = await _validate_proposals((block.input or {}).get("changes"), deck, deck_identity,
+                                                                    refused_before, player_message)
                         if shown:
                             proposals_shown.extend(shown)
                             yield _sse("proposals", {"items": shown})
-                        desc = lambda it: " / ".join(x for x in (f"cut {it['cut']}" if it.get("cut") else "",
-                                                                 f"add {it['add']}" if it.get("add") else "") if x)
+                        desc = _what_changes
                         ui_results[block.id] = (
                             (f"Shown to the player as accept/reject cards: {'; '.join(desc(i) for i in shown)}. "
                              "Don't repeat them as a list - refer to them briefly; the player decides in the panel "
                              "BELOW your message (say 'below', never 'above')."
                              if shown else "Nothing was shown.")
                             + (f" REFUSED (not shown): {'; '.join(refused)}. Fix or drop these." if refused else ""))
+                        settled = [p for p in proposals_shown if not p.get("options")]  # no cut picked yet = no odds
+                        if short and shown and settled:
+                            try:
+                                effect = await asyncio.to_thread(mana_facts.swap_note, await _fresh_mana_deck(deck),
+                                                                  settled)
+                            except Exception as e:  # noqa: BLE001
+                                effect = ""
+                                log_activity(f"MANA swap failed: {str(e)[:200]}")
+                            if effect:
+                                ui_results[block.id] += (f" If they accept them all, {effect}. If that matters to what "
+                                                         "this player wants, tell them the numbers.")
                         log_activity(f"PROPOSE sid={session_id[:8]} shown={len(shown)} refused={len(refused)}"
                                      + (f" ({'; '.join(refused)})" if refused else "")
                                      + _recommander_hits(session_id, [i["add"] for i in shown if i.get("add")]))
@@ -2306,11 +2453,13 @@ async def agent_stream(session_id: str, messages: list, model: str = REVIEW_MODE
                         return f"Error running {block.name}: {e}"
                     if block.name == "recommander_suggest":
                         _note_recommander(session_id, result)
-                    if block.name == "scryfall_get_card" and isinstance(result, str):
+                    # One card or a batch of candidates; the deck's own list already has these rules in its context.
+                    if isinstance(result, str) and (block.name == "scryfall_get_card" or (
+                            block.name == "scryfall_get_decklist_details" and args.get("decklist_text") != deck_text)):
                         result += rules_hooks.tool_notes(result)  # rules notes for tricky card text
                     if block.name in COMBO_NOTE_TOOLS and deck_text and isinstance(result, str):
                         result += deck_checks.tool_note(result, await _completions(deck_text))
-                    if block.name in COMBO_NOTE_TOOLS and block.name != "scryfall_get_decklist_details" \
+                    if not short and block.name in COMBO_NOTE_TOOLS and block.name != "scryfall_get_decklist_details" \
                             and isinstance(result, str):
                         result += card_power.tool_note(result)  # raw power grades for the cards shown
                     return result
@@ -2354,7 +2503,7 @@ async def agent_stream(session_id: str, messages: list, model: str = REVIEW_MODE
             if time.monotonic() - t_check >= 1:
                 timeline.append(f"color check {time.monotonic() - t_check:.0f}s")
             reviewed = False
-            if ANSWER_REVIEW and deck_block and answer_text and final.stop_reason != "max_tokens":
+            if ANSWER_REVIEW and not short and deck_block and answer_text and final.stop_reason != "max_tokens":
                 t_rev = time.monotonic()
                 yield _sse("status", {"tool": "answer check", "input": "checking the reply against your deck"})
                 named = [n for n in dict.fromkeys(re.findall(r"\[\[([^\]]+)\]\]", answer_text))
@@ -2987,7 +3136,7 @@ def _profile_for_chat(user: str, session_id: str) -> str:
 # The page's automatic message after the player clicks through a batch of proposals
 # (index.html: "Decided on those - accepted 5, rejected 5." / "Done deciding - ... keep going.")
 _AUTO_DECISION_RE = re.compile(
-    r"^(?:Decided on those|Done deciding) - accepted \d+, (?:maybe \d+, )?rejected \d+\."
+    r"^(?:Decided on those|Done deciding) - accepted \d+, (?:maybe \d+, )?rejected \d+(?:, .*)?\."
     r"(?: Take my decisions and reasons into account and keep going\.)?$")
 
 
@@ -3270,7 +3419,7 @@ async def chat(request: Request, _: None = Depends(require_ai)):
     # only in the in-memory SESSIONS dict. Rebuild the message list from it; fall
     # back to the in-memory store for older clients that don't send history.
     history = body.get("history")
-    variant = body.get("prompt_variant") if body.get("prompt_variant") in ("v1", "v2") else PROMPT_DEFAULT
+    variant = body.get("prompt_variant") if body.get("prompt_variant") in list(SYSTEM_PROMPTS) else PROMPT_DEFAULT
     template = body.get("template") if isinstance(body.get("template"), dict) else None
     deck = body.get("deck") if isinstance(body.get("deck"), dict) else None
     has_deck = bool(deck and deck.get("cards"))
@@ -3393,7 +3542,7 @@ async def chat(request: Request, _: None = Depends(require_ai)):
                 except Exception as e:  # never block the answer on memory upkeep
                     log_activity(f"MEMORY failed: {e}")
         t_prep = time.monotonic()
-        deck_block, deck_text, deck_identity = await _deck_context(deck) if has_deck else ("", "", None)
+        deck_block, deck_text, deck_identity = await _deck_context(deck, variant == "v3") if has_deck else ("", "", None)
         if time.monotonic() - t_prep >= 2:
             log_activity(f"PREP   sid={session_id[:8]} deck context {time.monotonic() - t_prep:.0f}s")
         if not has_deck and deck and isinstance(deck.get("build"), dict) and not deck["build"].get("done"):
@@ -3405,14 +3554,19 @@ async def chat(request: Request, _: None = Depends(require_ai)):
         memory_block = ("# SESSION MEMORY (condensed earlier conversation - see instructions)\n"
                         + memory_text) if memory_text else ""
         profile_block = _profile_for_chat(account, session_id) if account else ""
+        if account and has_deck and variant == "v3":
+            said = await _earlier_words(account, deck, history)
+            profile_block = "\n\n".join(x for x in (profile_block, said) if x)
         capture = _AnswerCapture()
         turn = messages
-        if variant == "v2" and messages and isinstance(messages[-1].get("content"), str):
+        refused_before = refusals.collect(history, deck) if has_deck and history else []
+        if variant in ("v2", "v3") and messages and isinstance(messages[-1].get("content"), str):
             # the [SITUATION] rides on the player's latest message, not the system prompt, so a deck
             # edit doesn't invalidate the cached conversation before it
             last = history[-1] if history and isinstance(history[-1], dict) else {}
             note = last.get("note") if last.get("role") == "user" else ""
-            situation = prompt_v2.situation_block(deck, template, note or "")
+            situation = (prompt_v3.situation_block(deck, template, note or "", refused_before) if variant == "v3"
+                         else prompt_v2.situation_block(deck, template, note or ""))
             turn = messages[:-1] + [{**messages[-1], "content": messages[-1]["content"] + "\n\n" + situation}]
         # Cost mode: the system prompt keeps the deck snapshot; edits since then, and the brevity
         # hint for routed follow-ups, ride on the latest message so the cached prefix survives.
@@ -3425,7 +3579,8 @@ async def chat(request: Request, _: None = Depends(require_ai)):
                                         system=_cached_system(memory_block, sys_deck_block, profile_block, variant),
                                         deck_text=deck_text, deck_identity=deck_identity,
                                         deck=deck if has_deck else None, user=account,
-                                        deck_block=deck_block if has_deck else ""):
+                                        deck_block=deck_block if has_deck else "", short=variant == "v3",
+                                        refused_before=refused_before, player_message=user_message):
             capture.feed(chunk)
             yield chunk
         if history is not None:  # keep a copy for the admin page (players are told)
@@ -3570,8 +3725,15 @@ def _sim_profile(c: dict) -> dict:
             n = _WORD_N[w.group(1)] if w else 1
         generic = sum(int(x) for x in re.findall(r"\{(\d+)\}", cost))
         best = max(best, n - generic)
+    if "Aura" in tl and re.search(r"enchanted (land|forest|\w+) is tapped for mana, its controller adds an additional", low):
+        best = max(best, 1)  # Wild Growth, Utopia Sprawl: the land makes one more
     if best > 0 and (is_land and best > 1 or not is_land):
         out["mana"] = best
+        # needs something else in play first: Mox Amber, Springleaf Drum, Paradise Mantle, Mox Jasper
+        bare = re.sub(r'"[^"]*"|\([^)]*\)', "", low)
+        if not is_land and (re.search(r"among legendary|activate only if|tap an untapped", bare)
+                            or not re.search(r"\badds?\b", bare)):
+            out["cond"] = True
         if not is_land and "Creature" in tl:
             out["dork"] = True
     # ramp spells and ETB fetchers (Cultivate, Rampant Growth, Wood Elves) - not activated ones (Wayfarer's Bauble)
@@ -3586,7 +3748,25 @@ def _sim_profile(c: dict) -> dict:
                 out["ramp_bf"] = 2 if two else 1
             if "onto the battlefield tapped" in clause:
                 out["ramp_tapped"] = True
+            # lands given up for them: Harrow and Springbloom Druid net one, Crop Rotation and Scapeshift none
+            if re.search(r"sacrifice (?:a|any number of) (?:\w+ )?lands?", low):
+                out["ramp_bf"] = 0 if "any number" in low else out["ramp_bf"] - 1
+                if not out["ramp_bf"]:
+                    out.pop("ramp_bf")
+                    out.pop("ramp_tapped", None)
     return out
+
+
+async def _fresh_mana_deck(deck: dict) -> dict:
+    """The deck with each card's cost, mana and simulator profile worked out now; saved decks carry old ones."""
+    names = [c["name"] for c in deck.get("cards") or [] if isinstance(c, dict) and c.get("name")]
+    await _batch_resolve(names)
+    cards = []
+    for c in deck.get("cards") or []:
+        full = FULL_CARD_CACHE.get(str(c.get("name") or "").lower()) if isinstance(c, dict) else None
+        cards.append({**c, **{k: v for k, v in _slim_deck_card(full, 1).items()
+                              if k in ("mana_cost", "produced_mana", "sim", "is_land", "color_identity")}} if full else c)
+    return {"commander": deck.get("commander") or [], "cards": cards}
 
 
 def _slim_deck_card(c: dict, qty: int) -> dict:
@@ -3877,93 +4057,48 @@ async def deck_roles(request: Request, _: None = Depends(require_auth)):
     return JSONResponse({"roles": roles, "produced": produced, "sims": sims})
 
 
-@app.post("/deck/insight")
-async def deck_insight_cached(request: Request, _: None = Depends(require_auth)):
-    """The deck analysis for this list (the deck panel's Plan section and the canvas's plan-job groups).
-    Body: {"deck": <same shape /chat gets>, "compute": bool}. Without "compute" it never calls a model:
-    the analysis already in memory, else one counted from a cached plan and cached card facts, else
-    the latest for a mostly-overlapping list ("stale": true), else {"ready": false}. "compute": true
-    (advisor accounts only) works a new plan out when there is none - about $0.05-0.10. "recompute": true
-    (advisor accounts only) throws away the plan for this list - even one reused from a similar list -
-    and works a new one out from the list as it is now."""
+@app.post("/deck/sort")
+async def deck_sort(request: Request, _: None = Depends(require_ai)):
+    """Group the deck's cards by the job each does in this deck (card_sorter.py), for the deck view.
+    Body: {deck, names: [cards to sort], read: true for a read of the deck too}. One light-model call."""
     body = await request.json()
     body = body if isinstance(body, dict) else {}
     deck = body.get("deck")
     if not isinstance(deck, dict) or not deck.get("cards") or not deck.get("commander"):
-        return JSONResponse({"ready": False})
-    can_compute = not _builder_only(request)
-    key = f"{_deck_to_text(deck)}#b{deck.get('bracket')}#{_insight_theme(deck)}"  # same key as _insight_lines
-    recompute = bool(body.get("recompute")) and can_compute
-    if recompute:
-        _INSIGHT.pop(key, None)
-        old = _INSIGHT_TASKS.get(key)
-        if old is None or getattr(old, "_refresh", False) is False:
-            inputs = await _insight_inputs(deck)
-            if inputs:
-                combos = await _deck_combos(deck)
-                task = asyncio.create_task(asyncio.to_thread(deck_insight.analyze, *inputs, lambda m: None,
-                                                             True, combos))
-                task._refresh = True  # a later recompute click waits on this one instead of starting another
-                _INSIGHT_TASKS[key] = task
-    a, stale = _INSIGHT.get(key), False
-    if a is None and key not in _INSIGHT_TASKS:
-        try:
-            inputs = await _insight_inputs(deck)
-            if inputs:
-                a = await asyncio.to_thread(deck_insight.analyze, *inputs, lambda m: None, False, None, False)
-                if a is not None:
-                    _INSIGHT[key] = a
-        except Exception as e:  # noqa: BLE001 - a panel extra; report not ready
-            log_activity(f"INSIGHT (cached-only) failed: {str(e)[:200]}")
-            a = None
-    if a is None and (body.get("compute") or recompute) and can_compute:
-        task = _INSIGHT_TASKS.get(key)
-        if task is None:
-            inputs = await _insight_inputs(deck)
-            if inputs:
-                combos = await _deck_combos(deck)
-                task = asyncio.create_task(asyncio.to_thread(deck_insight.analyze, *inputs, lambda m: None,
-                                                             False, combos))
-                _INSIGHT_TASKS[key] = task
-        if task is not None:
-            try:
-                a = await asyncio.wait_for(asyncio.shield(task), timeout=180)
-                if key not in _INSIGHT or recompute:  # a recalculated plan replaces whatever landed meanwhile
-                    _INSIGHT[key] = a
-                    _log_insight(deck, a, f" ({'Recalculate' if recompute else 'Plan'} button, "
-                                          f"user={_session_user(request)!r})")
-            except asyncio.TimeoutError:
-                return JSONResponse({"ready": False, "computing": True, "can_compute": can_compute})
-            except Exception as e:  # noqa: BLE001
-                log_activity(f"INSIGHT failed for {' + '.join(deck.get('commander') or [])}: {str(e)[:200]}")
-                return JSONResponse({"ready": False, "error": True, "can_compute": can_compute})
-            finally:
-                if task.done():
-                    _INSIGHT_TASKS.pop(key, None)
-    if a is None:
-        # latest analysis for the same commanders whose cards mostly match this list (an edit ago)
-        cmdrs = {str(n).lower() for n in deck.get("commander") or []}
-        cur = {str(c.get("name") or "").lower() for c in deck.get("cards") or []} - cmdrs - deck_insight.BASICS
-        for k in reversed(list(_INSIGHT)):
-            x = _INSIGHT[k]
-            if x.get("skipped") or {str(n).lower() for n in x.get("commanders") or []} != cmdrs:
-                continue
-            old = {str(c.get("name") or "").lower() for c in x.get("cards") or []}  # analysis skips basics
-            if old and len(cur & old) >= 0.8 * max(len(cur), len(old)):
-                a, stale = x, True
-                break
-    if a is None:
-        return JSONResponse({"ready": False, "computing": key in _INSIGHT_TASKS, "can_compute": can_compute})
-    keep = ("commanders", "bracket", "role", "engine", "traps", "plan", "jobs", "cmd_jobs", "lines", "seen", "cards",
-            "targets", "path", "reasoning", "check_reasoning", "plan_id",
-            "plan_reused", "drift", "skipped", "n_cards")
-    return JSONResponse({"ready": True, "stale": stale, "can_compute": can_compute, **{k: a.get(k) for k in keep}})
+        return JSONResponse({"error": "need a deck with a commander"}, status_code=400)
+    names = card_sorter.sortable(deck, body["names"] if isinstance(body.get("names"), list) else None)
+    if not names:
+        return JSONResponse({"sorted": {}})
+    user, t0 = _session_user(request), time.monotonic()
+    read = bool(body.get("read")) and not str((deck.get("intake") or {}).get("plan") or "").strip()
+    try:
+        facts, _, _ = await _deck_context(deck, True)
+        said = await _earlier_words(user, deck, None)
+        cares = card_sorter.cares_about(deck_facts.card_texts(facts), deck["commander"]) if read else ""
+        resp = await aclient.messages.create(
+            model=SORT_MODEL, max_tokens=16000, system=card_sorter.SYSTEM + (card_sorter.READ_SYSTEM if read else ""),
+            messages=[{"role": "user", "content": card_sorter.message("\n\n".join(x for x in (facts, cares, said) if x), names)}],
+            extra_body={"thinking": {"type": "adaptive"},
+                        "output_config": {"effort": "medium",
+                                          "format": {"type": "json_schema",
+                                                     "schema": card_sorter.READ_SCHEMA if read else card_sorter.SCHEMA}}})
+    except Exception as e:  # noqa: BLE001 - the page keeps grouping by Scryfall's tags
+        log_activity(f"SORT failed user={user!r}: {type(e).__name__}: {str(e)[:200]}")
+        return JSONResponse({"error": "Couldn't sort the cards - try again."}, status_code=502)
+    answer = "".join(b.text for b in resp.content if b.type == "text")
+    got = card_sorter.read_answer(answer, names)
+    pin, pout = PRICES[SORT_MODEL]
+    log_activity(f"SORT user={user!r} {' + '.join(deck['commander'])}: {len(got)}/{len(names)} cards"
+                 f" ~${resp.usage.input_tokens * pin + resp.usage.output_tokens * pout:.4f} {time.monotonic() - t0:.0f}s")
+    if not got:
+        return JSONResponse({"error": "Couldn't sort the cards - try again."}, status_code=502)
+    return JSONResponse({"sorted": got, "read": card_sorter.read_deck(answer, names) if read else None})
 
 
 # Reconsider: the player's second opinion on one proposal, re-judged in place - one focused model
-# call with the card texts, the deck analysis and the recent chat, no new chat turn. The page updates
+# call with the deck facts a chat gets, their earlier words and the recent chat, no new chat turn. The page updates
 # the proposal card: withdrawn, kept with a better argument, or changed to a new (validated) swap.
-RECONSIDER_SYSTEM = """You are a Commander (EDH) deckbuilding advisor re-judging ONE proposal you made, because the player pushed back with a second opinion. Take their point seriously: check it against the cards' actual text, the deck analysis (the jobs each card fills and how thin they are, winning lines, commander synergies) and the conversation. Don't just restate your first reason.
+RECONSIDER_SYSTEM = """You are a Commander (EDH) deckbuilding advisor re-judging ONE proposal you made, because the player pushed back with a second opinion. Take their point seriously: check it against the cards' actual text, how this deck wins, what the commander changes, what they've told you about this deck before, and the conversation. Don't just restate your first reason.
 
 Decide one of:
 - "withdraw": their point holds - drop the proposal.
@@ -4011,23 +4146,29 @@ async def proposal_reconsider(request: Request, _: None = Depends(require_ai)):
     cut, add = str(prop.get("cut") or "")[:150], str(prop.get("add") or "")[:150]
     if not cut and not add:
         return JSONResponse({"error": "empty proposal"}, status_code=400)
-    deck_text = _deck_to_text(deck)
+    offered = [str(n)[:150] for n in prop.get("options") or [] if isinstance(n, str)][:3] if not cut else []
     identity = _deck_identity(deck)
     what = " -> ".join(x for x in (f"cut {cut}" if cut else "", f"add {add}" if add else "") if x)
-    cards = [c for c, _ in await _full_cards([(n, 1) for n in (cut, add) if n])]
-    insight = await _insight_lines(deck, deck_text) if deck.get("commander") else []
+    if offered:
+        what += " (they pick the cut: " + " or ".join(offered) + ")"
+    cards = [c for c, _ in await _full_cards([(n, 1) for n in (cut, add, *offered) if n])]
+    try:  # the same facts a chat gets
+        deck_block, _, _ = await _deck_context(deck, True)
+    except Exception as e:  # noqa: BLE001 - lookups down: the list and the cards below still stand
+        log_activity(f"RECONSIDER context failed: {str(e)[:200]}")
+        deck_block = "DECK:\n" + _deck_to_text(deck)
     hist = []
     for m in (body.get("history") or [])[-6:]:
         if isinstance(m, dict) and m.get("text"):
             hist.append(f"[{'PLAYER' if m.get('role') == 'user' else 'ADVISOR'}] {str(m['text'])[:2500]}")
     user = _session_user(request)
     prof = _profile_block(_load_profile(user)) if user else ""
-    intake = deck.get("intake") if isinstance(deck.get("intake"), dict) else {}
+    said = await _earlier_words(user, deck, body.get("history") if isinstance(body.get("history"), list) else None)
     head = (f"COMMANDER: {' + '.join(deck.get('commander') or []) or 'not set'} | colors {identity or '?'} | "
-            f"bracket {deck.get('bracket') or 'not set'}" + (f"\nTHEIR GAMEPLAN: {intake.get('plan')}" if intake.get("plan") else ""))
+            f"bracket {deck.get('bracket') or 'not set'}")
     qty = prop.get("qty") if isinstance(prop.get("qty"), int) else 1
     msg = "\n\n".join(x for x in (
-        prof, head, "DECK:\n" + deck_text, "\n".join(insight).strip(),
+        prof, head, deck_block, said,
         ("RECENT CHAT:\n" + "\n\n".join(hist)) if hist else "",
         "CARDS IN THE PROPOSAL:\n" + "\n".join(_oracle_block(c) for c in cards),
         f"YOUR PROPOSAL: {what}" + (f" ({qty}x)" if qty > 1 else "")

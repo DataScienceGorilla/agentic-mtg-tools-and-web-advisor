@@ -195,8 +195,8 @@ TOOLS = [
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Max results to return (1-10)",
-                    "default": 5
+                    "description": "Max results to return (1-20). The default covers the popular matches and a sample of the less played ones, so leave it out unless you need more.",
+                    "default": 15
                 },
                 "commander_identity": {
                     "type": "string",
@@ -428,7 +428,30 @@ def _pop_label(rank) -> str:
     return "deep cut"
 
 
-async def scryfall_search_cards(query: str, limit: int = 5, commander_identity: str = None) -> str:
+SEARCH_DEEPEST = 15000  # EDHREC rank past which a match is almost never playable
+
+
+def _spread(cards: list, limit: int) -> list:
+    """`limit` cards from results sorted most played first: the first half from the top, the rest spread evenly
+    over the less played ones down to SEARCH_DEEPEST."""
+    if len(cards) <= limit:
+        return cards
+    top, rest = cards[:(limit + 1) // 2], cards[(limit + 1) // 2:]
+    pool = [c for c in rest if (c.get("edhrec_rank") or 0) <= SEARCH_DEEPEST]
+    want = limit - len(top)
+    if len(pool) <= want:
+        return top + rest[:want]
+    return top + [pool[(2 * i + 1) * len(pool) // (2 * want)] for i in range(want)]
+
+
+def _short_text(card: dict, most: int = 260) -> str:
+    """The card's rules text on one line, reminder text left out."""
+    text = " // ".join(f.get("oracle_text") or "" for f in card.get("card_faces") or [card])
+    text = " ".join(re.sub(r"\([^)]*\)", "", text).split())
+    return text if len(text) <= most else text[:most].rsplit(" ", 1)[0] + "… (cut short)"
+
+
+async def scryfall_search_cards(query: str, limit: int = 15, commander_identity: str = None) -> str:
     """
     Search for cards on Scryfall.
 
@@ -436,8 +459,12 @@ async def scryfall_search_cards(query: str, limit: int = 5, commander_identity: 
     that Commander color identity: the query is constrained with Scryfall's id<=
     operator AND every result is post-filtered so no card outside the identity can
     ever be returned. Always pass commander_identity when finding cards for a deck.
+
+    Results come most played first, so showing only the start would hide every unusual match: half the
+    cards shown are the most played, the rest are spread over the less played ones (see _spread).
     """
     allowed = _identity_letters(commander_identity)
+    limit = max(1, min(int(limit or 15), 20))
     q = query
     if allowed is not None:
         scope = f"id<={''.join(sorted(allowed)).lower()}" if allowed else "id:c"
@@ -463,7 +490,18 @@ async def scryfall_search_cards(query: str, limit: int = 5, commander_identity: 
             if allowed is not None:
                 cards = [c for c in cards if set(c.get("color_identity", [])).issubset(allowed)]
             total = data.get("total_cards", len(cards))
-            cards = cards[:limit]
+            last = (cards[-1].get("edhrec_rank") or SEARCH_DEEPEST) if cards else 0
+            if limit > 1 and data.get("has_more") and last < SEARCH_DEEPEST:
+                try:
+                    more = await client.get(
+                        f"{SCRYFALL_API}/cards/search", headers=SCRYFALL_HEADERS, timeout=30.0,
+                        params={"q": q, "order": "edhrec", "page": 2})
+                    if more.status_code == 200:
+                        cards += [c for c in more.json().get("data", [])
+                                  if allowed is None or set(c.get("color_identity", [])).issubset(allowed)]
+                except httpx.HTTPError:
+                    pass  # the first page still answers the search
+            found, cards = len(cards), _spread(cards, limit)
 
             if not cards:
                 scope_note = f" within color identity {commander_identity.upper()}" if allowed is not None else ""
@@ -472,6 +510,8 @@ async def scryfall_search_cards(query: str, limit: int = 5, commander_identity: 
             header = f"Found {total} cards (showing {len(cards)})"
             if allowed is not None:
                 header += f", all legal in a {commander_identity.upper()} deck"
+            if found > len(cards):
+                header += "; the most played first, then a sample of the less played ones"
             lines = [header + ":"]
             for card in cards:
                 name = card.get("name", "Unknown")
@@ -483,7 +523,7 @@ async def scryfall_search_cards(query: str, limit: int = 5, commander_identity: 
                     gc += " [BANNED IN COMMANDER]"
                 rank = card.get("edhrec_rank")
                 pop = f" · EDHREC ~{rank} ({_pop_label(rank)})" if rank else " · EDHREC unranked"
-                lines.append(f"**{name}** {mana} - {type_line} [id:{ci}]{gc}{pop}")
+                lines.append(f"**{name}** {mana} - {type_line} [id:{ci}]{gc}{pop}: {_short_text(card)}")
 
             return "\n".join(lines)
 

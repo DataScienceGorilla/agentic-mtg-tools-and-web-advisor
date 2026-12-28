@@ -6,6 +6,20 @@
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f1e8cf' stroke='%23d2c39c' stroke-width='2'/%3E%3Cpath d='M25 9h14M28 9v15L15 46a6 6 0 0 0 5 9h24a6 6 0 0 0 5-9L36 24V9' fill='none' stroke='%234a1d87' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M19.5 41h25L49 48.5A4 4 0 0 1 45.5 54h-27A4 4 0 0 1 15 48.5z' fill='%234a1d87'/%3E%3Ccircle cx='29' cy='35' r='2.2' fill='%234a1d87'/%3E%3Ccircle cx='35' cy='30' r='1.6' fill='%234a1d87'/%3E%3C/svg%3E" />
 <title>Brew Bot</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=IM+Fell+English:ital@0;1&family=Karla:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+// Light / Dark / Auto (the app's ⚙ menu), set before the first paint so a dark page never flashes light.
+(function () {
+  const device = matchMedia('(prefers-color-scheme: dark)');
+  window.applyTheme = function () {
+    let t = 'light';
+    try { t = JSON.parse(localStorage.getItem('brewbot_prefs_v1') || '{}').theme || 'light'; } catch (e) {}
+    document.documentElement.dataset.theme = t === 'dark' || (t === 'auto' && device.matches) ? 'dark' : 'light';
+  };
+  applyTheme();
+  device.addEventListener('change', applyTheme);
+  window.addEventListener('storage', applyTheme);  // changed in another tab
+})();
+</script>
 <style>
   /* "Codex" theme: parchment page, ink text, royal purple highlights.
      Headings in Cormorant Garamond, everything you read in Karla. */
@@ -116,37 +130,32 @@
   .prop-btn.maybe { border-style: dashed; }
   .prop-card.unsure { border-style: dashed; }
   .prop-card.superseded { opacity: .55; }
-  .prop-card.withdrawn { opacity: .55; }
+  .prop-card.withdrawn, .prop-card.nocut, .prop-card.protected { opacity: .7; }
+  .prop-cuts { border: 0; margin: 0 0 8px; padding: 0; min-width: 0; display: grid; gap: 4px; }
+  .prop-cuts legend { padding: 0; margin-bottom: 4px; font-size: 12.5px; font-weight: 650; }
+  .cut-opt { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); }
+  .cut-opt.sel { border-color: var(--accent); background: var(--accent-tint); }
+  .cut-opt.off { opacity: .55; }
+  .cut-opt label { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+  .cut-opt.off label { cursor: default; }
+  .cut-opt input { margin: 3px 0 0; accent-color: var(--accent); }
+  .cut-opt img { width: 34px; aspect-ratio: 63/88; object-fit: cover; border-radius: 3px; cursor: zoom-in; }
+  .cut-opt span { font-size: 12.5px; color: var(--muted); }
+  .cut-opt span b { display: block; font-size: 13px; color: var(--text); }
+  .cut-opt em { font-style: normal; color: var(--danger-text); }
+  .prop-btn.keep { flex-shrink: 0; font-size: 11.5px; padding: 3px 7px; }
   .prop-rc { font-size: 12.5px; margin: 0 0 8px; padding: 6px 8px; border-left: 2px solid var(--accent); background: var(--surface-2, rgba(127,127,127,.08)); border-radius: 4px; }
   .prop-rc .rc-you { color: var(--muted); }
   .prop-rc .rc-was { color: var(--muted); font-size: 11.5px; }
   .prop-btn.reconsider { color: var(--accent); }
-  /* deck plan (jobs from the deck analysis) */
-  .plan-head { font-size: 13px; margin: var(--s2) 0; }
-  .plan-head b { color: var(--ink-strong); }
-  .plan-job { display: grid; grid-template-columns: minmax(90px, 150px) 1fr 52px 54px; align-items: center; gap: var(--s2);
-    font-size: 12.5px; padding: 3px 4px; border-radius: var(--radius); cursor: pointer; }
-  .plan-job:hover { background: var(--panel-2); }
-  .plan-job.on { background: var(--accent-tint); }
-  .plan-job .pj-k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .plan-job .pj-d { grid-column: 1 / -1; font-size: 11.5px; color: var(--muted); margin-top: -2px; line-height: 1.35; }
-  .plan-why summary { cursor: pointer; font-size: 12px; color: var(--muted); }
-  .plan-why pre { white-space: pre-wrap; font: inherit; font-size: 12px; color: var(--muted); max-height: 320px; overflow: auto; margin: var(--s1) 0 0; }
-  .plan-job .pj-n { text-align: right; font-variant-numeric: tabular-nums; }
-  .plan-job .pj-f { font-size: 10.5px; font-weight: 700; }
-  .plan-job.thin .pj-f, .plan-job.thin .pj-n { color: var(--danger-text); }
-  .plan-job.over .pj-f { color: var(--muted); }
-  .plan-job.thin .tpl-bar i { background: var(--danger); opacity: .8; }
-  .plan-job.ok .tpl-bar i { background: var(--success); }
-  .plan-line { display: grid; grid-template-columns: 1fr 44px; gap: var(--s2); font-size: 12.5px; padding: 2px 4px; }
-  .plan-line small { display: block; color: var(--muted); font-size: 11.5px; }
-  .plan-line .pl-o { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
-  .card-tile.plan-dim { opacity: .25; }
-  .rg-meta { font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--muted); }
-  .rg-meta.thin { color: var(--warning-text, #c58a00); }
-  .rg-meta.over { color: var(--accent); }
-  .group-note { font-size: 12.5px; color: var(--muted); margin: 0 0 var(--s2, 8px); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .card-tile.plan-hit { box-shadow: 0 0 0 2px var(--accent); }
+  .plan-ask { font-size: 13px; margin: var(--s2) 0; padding: var(--s2) var(--s3); display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; background: var(--accent-tint); border-radius: 8px; }
+  .sort-note { font-size: 12.5px; color: var(--muted); margin: 0 0 var(--s2); display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
+  .ed-why { font-size: 13px; color: var(--muted); margin: 0 0 var(--s2); }
+  .plan-ask label { flex: 1 0 100%; }
+  .plan-ask textarea { flex: 1 0 100%; min-width: 0; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; resize: vertical; }
+  .read-shows { flex: 1 0 100%; color: var(--muted); font-size: 12px; }
+  .plan-ask input { flex: 1 1 240px; min-width: 0; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; }
+  .plan-ask .tb-btn { font: inherit; padding: 6px 12px; }
   .ed-flag.job { background: var(--accent-tint); color: var(--accent); }
   .maybe-group .card-tile { outline: 2px dashed var(--accent); outline-offset: -2px; }
   .maybe-group .card-tile img { opacity: .85; }
@@ -428,7 +437,6 @@
   .tpl-row.over .tpl-bar i { background: var(--danger); opacity: .8; }
   .tpl-n { font-variant-numeric: tabular-nums; text-align: right; }
   .tpl-row.short .tpl-n { color: var(--danger-text); }
-  .tpl-also { color: var(--muted); font-weight: 400; cursor: help; }
   .tpl-odds { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .tpl-act { justify-self: end; }
   .tpl-act button { padding: 3px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
@@ -838,6 +846,30 @@
     padding: var(--s3) var(--s3) 0; margin: 6px 6px var(--s4);
     box-shadow: 0 0 0 4px var(--panel), 0 0 0 5.5px var(--ink-line), 6px 6px 0 5.5px rgba(90, 65, 39, .3); }
   .card-tile { border-color: var(--ink-line); }
+
+  /* ---- Dark mode: the same notebook by candlelight. Set by the head script from prefs.theme;
+     login, signup and admin carry a copy of these colors. ---- */
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #17120d; --panel: #211a13; --panel-2: #2e251b; --border: #4d3e2c;
+    --text: #e6d8b9; --muted: #b3a07e; --ink-line: #7a6344; --ink-strong: #f5e9cb;
+    --accent: #b99df2; --on-accent: #1c1230;
+    --accent-hover: #d6c5fa; --accent-tint: rgba(185, 157, 242, .14); --accent-tint-strong: rgba(185, 157, 242, .26);
+    --accent-2: #84b9cf; --chip-border: var(--accent);
+    --user: #33291d; --chip: #392d20; --code-bg: #3a2e20;
+    --danger: #dd7468; --danger-text: #f09a8f; --danger-tint: rgba(221, 116, 104, .13);
+    --success: #6aa878; --success-text: #8fcd9d;
+    --scrim: rgba(0, 0, 0, .7); --shadow: rgba(0, 0, 0, .5);
+    --paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .85 0 0 0 0 .7 0 0 0 0 .45 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1600' height='1000' preserveAspectRatio='none'%3E%3Cfilter id='s' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.006' numOctaves='4' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .3 0 0 0 0 .1 0 0 0 .18 -.07'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23s)'/%3E%3C/svg%3E") center / 100% 100% no-repeat,
+             radial-gradient(ellipse at 50% 40%, transparent 55%, rgba(0, 0, 0, .4) 100%);
+  }
+  /* --ink-strong is cream here: right for text, too bright for button outlines */
+  [data-theme="dark"] #send, [data-theme="dark"] #newChat { border-color: var(--ink-line); box-shadow: 2px 2px 0 var(--ink-line); }
+  [data-theme="dark"] #send:active:not(:disabled), [data-theme="dark"] #newChat:active { box-shadow: 1px 1px 0 var(--ink-line); }
+  [data-theme="dark"] .deck-plate { box-shadow: 0 0 0 4px var(--panel), 0 0 0 5.5px var(--ink-line), 6px 6px 0 5.5px rgba(0, 0, 0, .45); }
+  [data-theme="dark"] .role-group-title::before, [data-theme="dark"] .role-group-title::after {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M4 0L8 4L4 8L0 4z' fill='%237a6344'/%3E%3C/svg%3E"), linear-gradient(var(--ink-line), var(--ink-line)); }
+  [data-theme="dark"] .m-B { background: #75645a; }
 </style>
 <script type="application/json" id="bracket-data">__BRACKET_DATA__</script>
 </head>
@@ -1184,6 +1216,8 @@ function renderSidebar() {
 // Concrete roles are saved with the deck when it's loaded; refresh them once per page load per
 // deck so role-index fixes (e.g. land fetchers no longer counted as Tutor) reach saved decks.
 const rolesRefreshed = new WeakSet();
+// no goldfish profile yet, or a land aura (Wild Growth) saved before the profile counted those as ramp
+function simStale(c) { return !c.sim || (!c.sim.mana && !c.is_land && /Aura/.test(c.type_line || '') && (c.produced_mana || []).length > 0); }
 async function refreshDeckRoles() {
   const d = deck;
   if (!d || !d.cards || !d.cards.length || rolesRefreshed.has(d)) return;
@@ -1192,7 +1226,7 @@ async function refreshDeckRoles() {
     const r = await fetch('/deck/roles', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                            body: JSON.stringify({ names: d.cards.map(c => c.name),
                                                                   mana: d.cards.filter(c => !Array.isArray(c.produced_mana)).map(c => c.name),
-                                                                  sim: d.cards.filter(c => !c.sim).map(c => c.name) }) });
+                                                                  sim: d.cards.filter(simStale).map(c => c.name) }) });
     if (!r.ok) return;
     const { roles, produced = {}, sims = {} } = await r.json();
     let changed = false;
@@ -1200,7 +1234,7 @@ async function refreshDeckRoles() {
       const next = roles[c.name];
       if (next && JSON.stringify(next) !== JSON.stringify(c.roles || [])) { c.roles = next; changed = true; }
       if (produced[c.name] && !Array.isArray(c.produced_mana)) { c.produced_mana = produced[c.name]; changed = true; }
-      if (sims[c.name] && !c.sim) { c.sim = sims[c.name]; changed = true; }
+      if (sims[c.name] && simStale(c)) { c.sim = sims[c.name]; changed = true; }
     }
     if (changed && d === deck) { saveState(); renderDeck(); }
   } catch (e) {}
@@ -1209,7 +1243,7 @@ function loadActiveIntoUI() {
   hideTray(); settleStale();
   messagesEl.innerHTML = '';
   cardCache.clear(); seenNames.clear(); resetGroups(); deckIdentity = null;
-  resetCanvas(); undoStack = []; closeEditor();
+  resetCanvas(); undoStack = []; planDraft = ''; closeEditor();
   renderDeck();  // before messages, so their card mentions know what's already in the deck
   refreshDeckRoles();
   if (!conversation.length) {
@@ -1368,22 +1402,24 @@ function regroupMentions() {
 // ---- deck object + manual editor (workbench phase 2) ----
 // deck = { commander:[names], bracket:1-5|null, not_found:[], cards:[{name, qty, roles, role, tags, ...}] }
 const DECK_ROLES = ['Commander','Ramp','Draw','Tutor','Recursion','Target Interaction','Mass Interaction',
-                    'Protection','Stax','Enabler','Payoff','Force Multiplier','Threats','Finisher','Misc Value',
+                    'Protection','Stax','Enabler','Payoff','Force Multiplier','Threats','Finisher','Combo','Misc Value',
                     'Other','Lands'];
 // The basic jobs: the built-in categories above, read from each card's Scryfall tags (c.roles). Stored
-// values stay the same (the server and saved decks use them); only the names shown change. BASIC_CORE
-// maps them onto the plan's core job keys, so a basic job you set carries over once there's a plan.
+// values stay the same (the server and saved decks use them); only the names shown change.
 const BASIC_LABEL = { Draw: 'Card flow', Tutor: 'Tutors', 'Target Interaction': 'Spot interaction',
-                      'Mass Interaction': 'Mass interaction', 'Force Multiplier': 'Force multiplier', 'Misc Value': 'Misc value' };
+                      'Mass Interaction': 'Mass interaction', 'Force Multiplier': 'Force multiplier', 'Misc Value': 'Misc value', Enabler: 'Enablers', Payoff: 'Payoffs',
+                      Finisher: 'Finishers', Combo: 'Combo pieces' };
 const basicLabel = r => BASIC_LABEL[r] || r;
-// Plans since the hybrid count one 'interaction' job (removal, counters, wipes, protection); older plans
-// split it - each basic job maps to the first of its keys the plan has.
-const BASIC_CORE_KEYS = { Ramp: ['ramp'], Draw: ['card_flow'], Tutor: ['tutors'], Recursion: ['recursion'],
-                          'Target Interaction': ['interaction', 'spot_interaction'],
-                          'Mass Interaction': ['interaction', 'mass_interaction'], Protection: ['interaction', 'protection'] };
-function basicCore(role, keys) {
-  const ks = BASIC_CORE_KEYS[role] || [];
-  return (keys && ks.find(k => keys.has(k))) || ks[ks.length - 1] || null;
+// c.job = jobs the player gave a card while decks had a worked-out plan: a list of keys (older saves: one
+// key or '__none'). A basic one still sets the card's group; the others show on the card and reach the advisor.
+const JOB_ROLE = { ramp: 'Ramp', card_flow: 'Draw', tutors: 'Tutor', recursion: 'Recursion', spot_interaction: 'Target Interaction',
+                   mass_interaction: 'Mass Interaction', protection: 'Protection', interaction: 'Target Interaction' };
+const jobKeys = c => Array.isArray(c.job) ? c.job : c.job && c.job !== '__none' ? [c.job] : [];
+const jobLabel = k => { const t = String(k).replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1); };
+function setRole(c) {  // the category the player put this card in, or null
+  const k = jobKeys(c)[0];
+  if (c.role || c.is_land || !JOB_ROLE[k]) return c.role || null;
+  return (k === 'interaction' && (c.roles || []).find(r => ['Target Interaction', 'Mass Interaction', 'Protection'].includes(r))) || JOB_ROLE[k];
 }
 // Official brackets and the Game Changers list by category, injected by the server from brackets.py
 // (saved decks carry Scryfall's game_changer flag from when they were saved, which goes stale).
@@ -1525,8 +1561,11 @@ function canCommand(c) {
 }
 function anyQty(c) { return c.any_qty ?? /Basic/.test(c.type_line || ''); }
 function isCommander(c) { return !!(deck && (deck.commander || []).some(n => lc(n) === lc(c.name))); }
-function autoGroup(c) { return c.is_land ? 'Lands' : ((c.roles && c.roles.length) ? c.roles[0] : 'Other'); }
-function cardGroup(c) { return isCommander(c) ? 'Commander' : (c.role || autoGroup(c)); }
+// c.sorted = { in: [main group, others...], why } from the deck sorter (POST /deck/sort): what the card does in
+// this deck. A card without it falls back to its first Scryfall tag; a group the player set beats both.
+const sortedIn = c => (c.sorted && Array.isArray(c.sorted.in) && c.sorted.in.length) ? c.sorted.in : null;
+function autoGroup(c) { return c.is_land ? 'Lands' : (sortedIn(c) || c.roles || [])[0] || 'Other'; }
+function cardGroup(c) { return isCommander(c) ? 'Commander' : (setRole(c) || autoGroup(c)); }
 function commanderIdentity() {
   if (!deck || !(deck.commander || []).length) return null;
   const s = new Set();
@@ -1541,7 +1580,12 @@ function pushUndo() {
 }
 function undo() {
   if (!undoStack.length) return;
+  const was = new Map(deck.cards.map(c => [lc(c.name), c.sorted])), key = deck.sortedFor;
   deck = JSON.parse(undoStack.pop());
+  if (key && key === sortKey(deck)) {  // keep the sorting: undoing an edit shouldn't pay for it again
+    deck.sortedFor = key;
+    for (const c of deck.cards) if (!c.sorted && was.get(lc(c.name))) c.sorted = was.get(lc(c.name));
+  }
   deckChanged();
   if (editorName) { const c = deckFind(editorName); c ? renderEditor(c) : closeEditor(); }
 }
@@ -1610,54 +1654,16 @@ function buildTargets() {
   return t;
 }
 // each non-commander card counts once, in its first matching section - same rule as the server
-// Sections count each card once, by the group it sits in on the canvas (your role if you set
-// one, else its first concrete role) - so the bars, the canvas groups and the stats line agree.
-// Every group other than the five named sections is gameplan.
+// Sections count each card once: by the group you set, else its first Scryfall tag, the same rule the server
+// uses. The sorter's groups are left out on purpose: a Food maker that also ramps sits with the Enablers, and
+// counting it only there would call the deck short on ramp (and tell the advisor so).
 const SECTION_OF = { Lands: 'lands', Ramp: 'ramp', Draw: 'draw', 'Target Interaction': 'interaction',
                      'Mass Interaction': 'interaction', Protection: 'protection' };
-// With a plan, the sections count the plan's core jobs instead (your job overrides included): a card
-// counts in every section one of its jobs serves - a cantrip ramp spell is ramp AND draw - but once
-// per section, however many interaction jobs it fills. Lands still count by the canvas group.
-const PLAN_SECTION = [['ramp', 'ramp'], ['card_flow', 'draw'], ['interaction', 'interaction'], ['spot_interaction', 'interaction'],
-                      ['mass_interaction', 'interaction'], ['protection', 'protection']];
-function planSectionOf(key) {
-  const hit = PLAN_SECTION.find(([k]) => key === k || key.startsWith(k + '_'));
-  return hit ? hit[1] : null;
-}
 function buildCounts() {
   const n = { gameplan: 0, ramp: 0, draw: 0, interaction: 0, protection: 0, lands: 0 };
-  const jg = jobGroups();
-  if (jg) {
-    const secs = new Map();  // lower(name) -> Set(section)
-    for (const j of jg.jobs) {
-      const s = planSectionOf(j.key); if (!s) continue;
-      // the hybrid's one interaction job: its protection cards count in the Protection section
-      const prot = new Set(((j.parts || {}).protection || []).map(lc));
-      for (const m of j.members || []) {
-        if (!secs.has(lc(m))) secs.set(lc(m), new Set());
-        secs.get(lc(m)).add(j.key === 'interaction' && prot.has(lc(m)) ? 'protection' : s);
-      }
-    }
-    // n.also: the secondary way in - cards Scryfall tags for a section that the plan doesn't count
-    // there (Path to Exile can ramp you off your own creature). Not in the bars; shown beside them
-    // and told to the advisor, so it knows they can cover the section in a pinch.
-    n.also = { ramp: [], draw: [], interaction: [], protection: [] };
-    for (const c of deck.cards) {
-      if (isCommander(c)) continue;
-      const q = c.qty || 1, s = secs.get(lc(c.name));
-      if (c.is_land || cardGroup(c) === 'Lands') n.lands += q;  // a land that ramps is still a land
-      else if (s && s.size) s.forEach(k => { n[k] += q; });
-      else n.gameplan += q;
-      for (const r of c.roles || []) {
-        const k = SECTION_OF[r];
-        if (n.also[k] && !(s && s.has(k)) && !n.also[k].includes(c.name)) n.also[k].push(c.name);
-      }
-    }
-    return n;
-  }
   for (const c of deck.cards) {
-    const g = cardGroup(c);
-    if (g === 'Commander') continue;
+    if (isCommander(c)) continue;
+    const g = setRole(c) || (c.is_land ? 'Lands' : (c.roles || [])[0]);
     n[SECTION_OF[g] || 'gameplan'] += c.qty || 1;
   }
   return n;
@@ -1729,24 +1735,7 @@ function templateTargets(comp) {
   const [ramp, draw] = T >= 5 ? [14, 10] : T >= 4 ? [12, 12] : T >= 3 ? [10, 14] : [8, 16];
   const lands = avg < 2.6 ? 37 : avg >= 4.3 ? 40 : avg >= 3.8 ? 39 : 38;
   const out = { T, ramp, draw, lands, interaction: deck.bracket >= 3 ? 12 : 10 };
-  // With a plan, its targets win for the sections it counts: the plan read this deck (treasure from
-  // tokens, a cheap curve) while Lily's numbers are the generic starting point. Counts and targets
-  // then come from the same place, so the Template, the Plan panel and the advisor agree.
-  const pt = planSectionTargets();
-  if (pt) for (const k of ['ramp', 'draw', 'interaction']) if (pt[k]) { out.generic = out.generic || {}; out.generic[k] = out[k]; out[k] = pt[k]; }
-  const tg = planState.data && planState.data.ready && planState.data.targets;
-  if (tg && tg.lands) {  // the plan's calculated landbase (and its threshold, unless you set one)
-    out.generic = out.generic || {}; out.generic.lands = out.lands; out.lands = tg.lands.target;
-    if (!(deck.template && deck.template.threshold)) out.T = tg.threshold;
-  }
   return out;
-}
-// the plan's targets summed per Template section (spot + mass interaction), or null without a plan
-function planSectionTargets() {
-  const jg = jobGroups(); if (!jg) return null;
-  const t = {};
-  for (const j of jg.jobs) { const s = planSectionOf(j.key); if (s) t[s] = (t[s] || 0) + (j.target || 0); }
-  return t;
 }
 // Suggested nonland count per mana value (0..6, 7+), after Lily's mana-curve video: the 2-3 slots
 // are the spine where a deck curves out, with a tail above for payoffs and finishers. The
@@ -1781,8 +1770,7 @@ function templateSnapshot() {
   const comp = deckComposition(), t = templateTargets(comp), have = buildCounts();
   const keys = ['lands', 'ramp', 'draw', 'interaction'];
   return { threshold: t.T, targets: Object.fromEntries(keys.map(k => [k, t[k]])),
-           have: Object.fromEntries(keys.map(k => [k, have[k]])), curve: templateCurve(t), from_plan: !!t.generic,
-           also: have.also ? Object.fromEntries(keys.filter(k => (have.also[k] || []).length).map(k => [k, have.also[k].slice(0, 12)])) : undefined };
+           have: Object.fromEntries(keys.map(k => [k, have[k]])), curve: templateCurve(t) };
 }
 let fillTray = null;  // { section, items: [suggestion], skipped: [names], loading, error } - not saved
 function templatePanel(comp) {
@@ -1799,7 +1787,7 @@ function templatePanel(comp) {
       <select class="tpl-t"><option value="">auto</option>${tOpts}</select></label>
       <span class="tpl-sub">avg MV ${comp.avgMv.toFixed(2)} · odds = seen by turn 3 (10 cards)</span></div>
     <div class="tpl-rows"></div><div class="tpl-curve"></div>
-    <div class="adv-note">Targets follow Rebel Lily's template: ~38 lands, 24 ramp + draw split by the threshold, 8-12 interaction, the rest for your themes; the curve thins your commander's own slot. Cutting? Trim crowded curve slots first, then interaction, never lands.</div>`;
+    <div class="adv-note">Targets follow Rebel Lily's template: ~38 lands, 24 ramp + draw split by the threshold, 8-12 interaction, the rest for your themes; the curve thins your commander's own slot. Counts go by what a card can do in general, so they can differ from the groups below. Cutting? Trim crowded curve slots first, then interaction, never lands.</div>`;
   const sel = el.querySelector('.tpl-t');
   sel.value = (deck.template && deck.template.threshold) ? String(deck.template.threshold) : '';
   sel.querySelector('option[value=""]').textContent = `auto (${autoThreshold(comp)})`;
@@ -1813,10 +1801,8 @@ function templatePanel(comp) {
     const row = document.createElement('div');
     row.className = 'tpl-row ' + (gap > 0 ? 'short' : gap < -2 ? 'over' : 'ok');
     const odds = k === 'lands' ? hyperAtLeast(N, Math.min(n, N), 10, 3) : hyperAtLeast(N, Math.min(n, N), 10, 1);
-    if (t.generic && t.generic[k] != null) row.title = `Target from this deck's plan (${target}); Lily's generic template says ${t.generic[k]}`;
     row.innerHTML = `<span>${label}</span><span class="tpl-bar"><i style="width:${Math.min(100, Math.round(100 * n / Math.max(1, target)))}%"></i></span>
-      <span class="tpl-n">${n}/${target}${(have.also && (have.also[k] || []).length)
-        ? ` <small class="tpl-also" title="Also ${label.toLowerCase()} in a pinch - Scryfall tags them, the plan doesn't count them: ${escapeHtml(have.also[k].join(', '))}">+${have.also[k].length}</small>` : ''}</span><span class="tpl-odds" title="${k === 'lands' ? 'Chance of 3+ lands' : 'Chance of at least one'} in your first 10 cards (opening hand + 3 draws)">${pct(odds)}${k === 'lands' ? ' 3+' : ''}</span>
+      <span class="tpl-n">${n}/${target}</span><span class="tpl-odds" title="${k === 'lands' ? 'Chance of 3+ lands' : 'Chance of at least one'} in your first 10 cards (opening hand + 3 draws)">${pct(odds)}${k === 'lands' ? ' 3+' : ''}</span>
       <span class="tpl-act"></span>`;
     const act = row.querySelector('.tpl-act');
     if (gap > 0 && k === 'lands') {
@@ -2487,7 +2473,7 @@ function gfSimulate(cards, cmdrNames, ident) {
 const gfAddCache = new Map();  // name -> deck card (older proposals carry only a slim addCard)
 async function gfPendingDeck() {
   const entry = lastAssistantEntry();
-  const pending = ((entry && entry.proposals) || []).filter(p => p.status === 'pending');
+  const pending = ((entry && entry.proposals) || []).filter(p => p.status === 'pending' && !needsCut(p));
   if (!pending.length) return null;
   const cards = deck.cards.map(c => Object.assign({}, c));
   let cmdrs = (deck.commander || []).slice();
@@ -2516,7 +2502,7 @@ async function gfPendingDeck() {
 let gfResult = null;  // { key, base, after, n } - reused across re-renders until the deck changes
 function gfKey() {
   const entry = lastAssistantEntry();
-  const pending = ((entry && entry.proposals) || []).filter(p => p.status === 'pending').map(p => [p.cut, p.add, p.qty]);
+  const pending = ((entry && entry.proposals) || []).filter(p => p.status === 'pending' && !needsCut(p)).map(p => [p.cut, p.add, p.qty]);
   return JSON.stringify([deck.cards.map(c => [c.name, c.qty || 1, !!c.sim, !!c.produced_mana]), deck.commander || [], pending]);
 }
 function goldfishPanel(comp) {
@@ -2577,271 +2563,74 @@ function gfHtml({ base: b, after: a, n }) {
     <div class="adv-note">${GF_GAMES.toLocaleString()} simulated games, same shuffles every run. The pilot keeps 3-5 landers, or 2 with cheap plays (first mulligan free), draws every turn, plays its best land, then casts ramp, the commander and the biggest spells it can pay for, colors included. It doesn't model card draw, cost reducers, rituals, treasure or extra land drops - read it for the mana, not the win.</div>`;
 }
 
-// ---- Plan: the jobs the advisor's deck analysis counts (POST /deck/insight - cached, no AI call) ----
-// The server computes the analysis when the advisor reads a deck in chat; this only shows it. Each
-// job: count / target with THIN / OVER; the winning lines with odds; click a job to highlight its
-// cards in the deck. Per-card jobs show in the card editor and the tile's hover title.
-let planState = { key: null, data: null, loading: false };
-let planFilter = null;  // job key whose cards are highlighted
-let planEl = null;
-function planKey() {
-  return JSON.stringify([deck.cards.map(c => [c.name, c.qty || 1]).sort(), deck.commander || [], deck.bracket || null,
-                         (deck.intake && deck.intake.plan) || '']);
-}
-// refetch when the list changed, or after a reply while it wasn't ready / was from an older list
-async function loadPlan(force) {
-  if (!deck || !deck.cards || !deck.cards.length || planState.loading) return;
-  const key = planKey();
-  if (!force && planState.key === key && planState.data) return;
-  planState.loading = true;
-  try {
-    const r = await fetch('/deck/insight', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                             body: JSON.stringify({ deck: deckForChat() }) });
-    planState = { key, data: r.ok ? await r.json() : { ready: false, error: true }, loading: false };
-  } catch (e) { planState = { key, data: { ready: false, error: true }, loading: false }; }
-  if (planFilter && !(planState.data.jobs || []).some(j => j.key === planFilter)) planFilter = null;
-  dropStaleJobs();
-  if (deck) renderDeck();  // regroup the canvas and recount the template (renderDeck repaints the plan)
-}
-let planTimer = null;
-function schedulePlan() {  // the canvas groups by jobs: fetch the plan for the list on screen, after edits settle
-  if (planState.loading || (planState.key === planKey() && planState.data)) return;
-  clearTimeout(planTimer);
-  planTimer = setTimeout(() => loadPlan(), planState.data ? 700 : 0);
-}
-function refreshPlan() {
-  const d = planState.data;
-  if (deck && (prefs.planOpen || deckGrouping() === 'jobs') && (!d || !d.ready || d.stale)) loadPlan(true);
-}
-// Canvas grouping by the plan's jobs: each card sits under the first job (in plan order) it fills;
-// the commander, lands and cards no job counts get their own groups. null = no plan to group by.
+// Canvas grouping: by what each card does (Scryfall's tags, or the job the player set), or by card type
 function deckGrouping() { return prefs.deckGroup === 'type' ? 'type' : 'jobs'; }  // 'roles' (old) = jobs
 const TYPE_GROUP = { Land: 'Lands', Creature: 'Creatures', Planeswalker: 'Planeswalkers', Battle: 'Battles',
                      Instant: 'Instants', Sorcery: 'Sorceries', Artifact: 'Artifacts', Enchantment: 'Enchantments', Other: 'Other' };
-const jobLabel = k => { const t = String(k).replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1); };
-// c.job = the player's override: the list of plan jobs the card does in this deck ([] = none; the
-// first is the group it shows under). Older saves hold one key or '__none'. It replaces the plan's
-// jobs for that card in the groups and the counts; the advisor hears it too.
-// A job override belongs to the plan it was set under (c.job_plan = that plan's id). When the plan is
-// rebuilt its card sort wins: overrides from any other plan (or from before ids) are cleared.
-function dropStaleJobs() {
-  const pid = (planState.data || {}).plan_id;
-  if (!deck || !pid) return;
-  let n = 0;
-  for (const c of deck.cards) if (c.job != null && c.job_plan !== pid) { c.job = null; c.job_plan = null; n++; }
-  if (n) deckChanged();
+
+// ---- sorting cards by what they do in this deck (one small advisor call, about half a cent) ----
+// Runs by itself for cards that have no group yet, once the list has settled. A new commander or gameplan
+// changes what cards are for, so that offers a full re-sort instead of spending on every edit.
+let sortTimer = null, sortBusy = null;  // sortBusy = the deck being sorted
+const sortTried = new WeakMap();  // deck -> names already asked for on this page, so a failure isn't retried in a loop
+const sortKey = d => JSON.stringify([(d.commander || []).map(lc).sort(), ((d.intake || {}).plan || '').trim()]);
+const toSort = d => d.cards.filter(c => !c.is_land && !(d.commander || []).some(n => lc(n) === lc(c.name)));
+function canSort(d) {
+  return !!d && !BUILDER && !(d.build && !d.build.done) && (d.commander || []).length > 0
+    && d.cards.reduce((a, c) => a + (c.qty || 1), 0) >= 40;
 }
-function overrideJobs(c, keys) {
-  // an override naming only jobs this plan doesn't have (set under an older plan) is no override: the
-  // card goes back to the plan's own jobs instead of reading as "no job"
-  if (Array.isArray(c.job)) { const ks = c.job.filter(k => keys.has(k)); return ks.length || !c.job.length ? ks : null; }
-  if (c.job === '__none') return [];
-  if (c.job && keys.has(c.job)) return [c.job];
-  const core = basicCore(c.role, keys);
-  return keys.has(core) ? [core] : null;
+function scheduleSort() {
+  clearTimeout(sortTimer);
+  if (!canSort(deck) || sortBusy) return;
+  const tried = sortTried.get(deck) || new Set();
+  // no gameplan yet: the first sort covers every card and brings back a read of the deck to confirm (planAsk)
+  const read = wantsPlan() && !deck.read;
+  const names = toSort(deck).filter(c => (read || !sortedIn(c)) && !tried.has(lc(c.name))).map(c => c.name);
+  if (names.length) sortTimer = setTimeout(() => sortDeck(names, read), 2500);
 }
-// the plan's own jobs for a card, its group (auto pick) first
-function naturalJobs(name, d, auto) {
-  const all = (d.jobs || []).filter(j => (j.members || []).some(m => lc(m) === lc(name))).map(j => j.key);
-  const first = auto && auto.get(lc(name));
-  return first ? [first, ...all.filter(k => k !== first)] : all;
-}
-function jobGroups() {
-  const d = planState.data;
-  if (!d || !d.ready || d.skipped || !(d.jobs || []).length) return null;
-  const keys = new Set(d.jobs.map(j => j.key));
-  // a card filling several jobs shows under its scarcest one (fewest cards), so narrow jobs like
-  // payoffs aren't emptied by broad ones listed before them; ties go to plan order
-  const auto = new Map();
-  const byScarce = d.jobs.map((j, i) => [j, i]).sort((a, b) => (a[0].count - b[0].count) || (a[1] - b[1]));
-  for (const [j] of byScarce) for (const m of j.members || []) if (!auto.has(lc(m))) auto.set(lc(m), j.key);
-  const of = new Map(auto), over = new Map();  // lower(name) -> [job keys]
-  for (const c of deck.cards) {
-    const want = overrideJobs(c, keys);
-    if (!want) continue;
-    over.set(lc(c.name), want);
-    if (!want.length) of.delete(lc(c.name)); else of.set(lc(c.name), want[0]);
-  }
-  const jobs = d.jobs.map(j => {
-    const kept = (j.members || []).filter(m => !over.has(lc(m)));
-    const added = [...over].filter(([n, ks]) => ks.includes(j.key)).map(([n]) => (deckFind(n) || {}).name || n)
-      .filter(n => !kept.some(m => lc(m) === lc(n)));
-    const members = kept.concat(added);
-    const qty = n => { const c = deckFind(n); return (c && c.qty) || 1; };
-    return over.size ? Object.assign({}, j, { members, count: members.reduce((a, n) => a + qty(n), 0) }) : j;
-  });
-  return { of, auto, jobs, over };
-}
-// the jobs a card does now (your override, else the plan's), its group first
-function cardJobs(c, g) {
-  const d = planState.data; g = g || jobGroups(); if (!g || !c) return [];
-  return g.over.get(lc(c.name)) || naturalJobs(c.name, d, g.auto);
-}
-// save a card's job list; back to Auto (null) when it matches what the plan says on its own
-function setCardJobs(name, list) {
-  const c = deckFind(name), g = jobGroups(); if (!c || !g) return;
-  const d = planState.data, keys = new Set(d.jobs.map(j => j.key));
-  list = [...new Set((list || []).filter(k => keys.has(k)))];
-  const core = basicCore(c.role, keys);
-  const nat = keys.has(core) ? [core] : naturalJobs(c.name, d, g.auto);
-  const same = list.length === nat.length && list[0] === nat[0] && list.every(k => nat.includes(k));
-  const want = same ? null : list;
-  if (JSON.stringify(c.job || null) === JSON.stringify(want)) return;
-  pushUndo();
-  c.job = want;
-  c.job_plan = want ? (d.plan_id || null) : null;
-  deckChanged();
-  paintPlan();  // the Plan panel's counts follow your jobs
-  if (editorName) renderEditor(c);
-}
-// make a job the card's main one (the group it shows under), keeping its other jobs;
-// from = the group it was dragged out of, which it leaves; '__none' = no job; null = Auto
-function setCardJob(name, job, from) {
-  const c = deckFind(name), g = jobGroups(); if (!c || !g) return;
-  if (!job) { if (c.job != null) { pushUndo(); c.job = null; c.job_plan = null; deckChanged(); paintPlan(); if (editorName) renderEditor(c); } return; }
-  if (job === '__none') return setCardJobs(name, []);
-  const now = cardJobs(c, g).filter(k => k !== job && k !== from);
-  setCardJobs(name, [job, ...now]);
-}
-// Work out a plan now (advisor accounts; one model call, ~$0.05-0.10) instead of waiting for a chat
-// recompute = throw away the current plan (even one reused from a similar list) and work out a new one
-async function computePlan(btn, recompute) {
-  if (!deck || planState.loading) return;
-  if (btn) { btn.disabled = true; btn.textContent = `${recompute ? 'Recalculating' : 'Working out'} the plan… (up to a minute)`; }
-  planState.loading = true;
-  const key = planKey();
+async function sortDeck(names, read) {
+  const d = deck, chat = activeId;
+  if (!canSort(d) || sortBusy) return;
+  const all = !names;
+  if (all) names = toSort(d).map(c => c.name);
+  const key = sortKey(d), tried = sortTried.get(d) || new Set();
+  names.forEach(n => tried.add(lc(n))); sortTried.set(d, tried);
+  sortBusy = d; renderDeck();
+  let got = null, said = null;
   try {
-    const r = await fetch('/deck/insight', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                             body: JSON.stringify({ deck: deckForChat(), compute: true, recompute: !!recompute }) });
-    planState = { key, data: r.ok ? await r.json() : { ready: false, error: true }, loading: false };
-  } catch (e) { planState = { key, data: { ready: false, error: true }, loading: false }; }
-  if (!planState.data.ready) showToast(planState.data.computing ? 'Still working on it - check back in a minute' : "Couldn't work out the plan");
-  dropStaleJobs();
-  renderDeck();
+    const r = await fetch('/deck/sort', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                          body: JSON.stringify({ deck: deckForChat(), names, read: !!read }) });
+    if (r.ok) { const j = await r.json(); got = j.sorted; said = j.read; }
+  } catch (e) {}
+  sortBusy = null;
+  // undo swaps in another copy of the deck, and the player may have opened another chat meanwhile
+  const into = activeId === chat ? deck : (chats[chat] || {}).deck;
+  if (got && into && sortKey(into) === key) {
+    const by = new Map(Object.entries(got).map(([n, v]) => [lc(n), v]));
+    for (const c of into.cards) if (by.has(lc(c.name))) c.sorted = by.get(lc(c.name));
+    if (all || !into.sortedFor) into.sortedFor = key;
+    if (said) into.read = said;
+    saveState(chat);
+  } else if (!got && activeId === chat) showToast("Couldn't sort the cards - they're grouped by Scryfall's tags for now");
+  if (deck) renderDeck();
 }
-function planPanel() {
-  const el = planEl = document.createElement('details'); el.className = 'deck-statspanel odds plan';
-  el.open = !!prefs.planOpen;
-  el.innerHTML = '<summary>Plan</summary><div class="plan-body"></div>';
-  el.addEventListener('toggle', () => {
-    prefs.planOpen = el.open; savePrefs();
-    // the plan is often loaded already (the Jobs grouping fetches it), so paint what's there first
-    if (el.open) { paintPlan(); loadPlan(); } else { planFilter = null; applyPlanFilter(); }
-  });
-  if (el.open) setTimeout(() => { paintPlan(); loadPlan(); }, 0);
+function sortNote() {  // one line above the groups, only when there is something to say or press
+  if (!deck.cards.length || deckGrouping() !== 'jobs' || !canSort(deck)) return null;
+  const busy = sortBusy === deck, left = toSort(deck).filter(c => !sortedIn(c)).length;
+  const moved = deck.sortedFor && deck.sortedFor !== sortKey(deck);
+  const tried = sortTried.get(deck), failed = left && tried && toSort(deck).some(c => !sortedIn(c) && tried.has(lc(c.name)));
+  if (!busy && !moved && !failed) return null;
+  const el = document.createElement('div'); el.className = 'sort-note'; el.setAttribute('role', 'status');
+  el.textContent = busy ? (wantsPlan() && !deck.read ? 'Reading the deck and sorting its cards…' : 'Sorting cards by what they do in this deck…')
+    : moved ? 'The commander or gameplan changed since these cards were sorted.'
+    : `${left} card${left > 1 ? 's are' : ' is'} grouped by Scryfall's tags.`;
+  if (!busy) {
+    const b = document.createElement('button'); b.className = 'tb-btn'; b.textContent = moved ? 'Sort again' : 'Sort now';
+    b.title = 'Groups cards by what they do in this deck. Groups you set yourself stay.';
+    b.onclick = () => sortDeck(moved ? null : toSort(deck).filter(c => !sortedIn(c)).map(c => c.name));
+    el.appendChild(b);
+  }
   return el;
-}
-function planCardInfo(name) {
-  const d = planState.data;
-  if (!d || !d.ready || !name) return null;
-  return (d.cards || []).find(c => lc(c.name) === lc(name)) || null;
-}
-const jobFlag = j => {
-  const t = j.target || 0;
-  return t && j.count < 0.6 * t ? 'thin' : t && j.importance !== 'support' && j.count > 1.5 * t ? 'over' : 'ok';
-};
-function paintPlan() {
-  if (!planEl || !planEl.isConnected || !planEl.open) return;
-  const body = planEl.querySelector('.plan-body');
-  const d = planState.data;
-  if (!d) { body.innerHTML = '<div class="adv-note">Loading the plan…</div>'; return; }
-  if (!d.ready) {
-    body.innerHTML = `<div class="adv-note">${d.error ? "Couldn't load the plan." : d.computing
-      ? 'The advisor is still working out the plan for this list - it shows here after its next answer.'
-      : (deck.commander || []).length ? "No plan for this list yet. The advisor works it out when it reads the deck - it shows here after its next answer in chat."
-      : 'Set a commander first - the plan is built around it.'}</div>`;
-    if (d.can_compute && !d.computing && (deck.commander || []).length) {
-      const b = document.createElement('button'); b.className = 'tb-btn'; b.textContent = 'Work out the plan';
-      b.title = 'One advisor call (about 5-10 cents)';
-      b.onclick = () => computePlan(b);
-      body.appendChild(b);
-    }
-    return;
-  }
-  const p = d.plan || {}, cmd = new Set(d.cmd_jobs || []);
-  const role = d.role && d.role.role ? `${String(d.role.role).replace(/_/g, ' ')} commander` : '';
-  const head = `<div class="plan-head"><b>${escapeHtml(String(p.name || 'Plan'))}</b>${p.win ? ' - ' + escapeHtml(String(p.win)) : ''}
-      <div class="adv-note">${[role, p.engine_turn ? `engine online ~turn ${p.engine_turn}` : '', p.win_turn ? `threatening a win ~turn ${p.win_turn}` : '']
-        .filter(Boolean).map(escapeHtml).join(' · ')}</div></div>`;
-  const jg = jobGroups();  // the plan's jobs with your job overrides applied
-  const tg = d.targets;
-  const jobRow = j => {
-    const t = j.target || 0, f = jobFlag(j);
-    const w = Math.min(100, t ? 100 * j.count / t : (j.count ? 100 : 0));
-    const tip = `${j.description || j.key}\n${j.count} in the list / ${t ? t + ' target' : 'no target (a line piece)'}${cmd.has(j.key) ? ' (+ the command zone)' : ''}${targetWhy(j.key, tg) ? '\n' + targetWhy(j.key, tg) : ''}\n`
-      + ((j.members || []).length ? 'Cards: ' + j.members.join(', ') : 'No cards yet') + '\nClick to highlight these cards';
-    return `<div class="plan-job ${f}${planFilter === j.key ? ' on' : ''}" data-job="${escapeHtml(String(j.key))}" title="${escapeHtml(tip)}">
-      <span class="pj-k">${escapeHtml(String(j.key).replace(/_/g, ' '))}${j.kind === 'land_route' ? ' <small>(lands)</small>' : ''}${cmd.has(j.key) ? ' ★' : ''}</span>
-      <span class="tpl-bar"><i style="width:${w.toFixed(0)}%"></i></span>
-      <span class="pj-n">${j.count}/${t || '-'}</span><span class="pj-f">${f === 'thin' ? 'THIN' : f === 'over' ? 'OVER' : ''}</span>
-      ${j.utility ? '' : `<div class="pj-d">${j.importance === 'core' ? '<b>core</b> - the main win needs it · ' : j.importance === 'support' ? 'support - a few is enough · ' : ''}${j.needed_by ? `needed by turn ${escapeHtml(String(j.needed_by))} · ` : ''}${escapeHtml(String(j.description || ''))}</div>`}</div>`;
-  };
-  const allJobs = (jg && jg.jobs) || d.jobs || [];
-  const util = allJobs.filter(j => j.utility), skills = allJobs.filter(j => !j.utility);
-  const jobs = util.length
-    ? `<div class="adv-h">Utility <span>from Scryfall tags · targets calculated for this commander</span></div>${util.map(jobRow).join('')}`
-      + `<div class="adv-h" style="margin-top:var(--s2)">Gameplan skills <span>core: see one by the turn it's needed · support: a few · both count your card draw</span></div>${skills.map(jobRow).join('')}`
-    : allJobs.map(jobRow).join('');
-  const lines = (d.lines || []).map(ln => `<div class="plan-line"><span>${escapeHtml(String(ln.name || ''))}<small>${escapeHtml((ln.needs || []).join(' + '))}</small></span>
-      <span class="pl-o">${ln.odds === null || ln.odds === undefined ? '-' : Math.round(100 * ln.odds) + '%'}</span></div>`).join('');
-  body.innerHTML = head
-    + (d.stale ? '<div class="gf-after">From an earlier version of this list - the advisor refreshes it on its next answer.</div>' : '')
-    + (d.path && d.path.length ? `<div class="adv-note plan-path"><b>Path</b> (back from the win): ${d.path.map(escapeHtml).join(' ← ')}</div>` : '')
-    + (tg ? targetSummary(d, tg) : '')
-    + `<div class="adv-h">Jobs <span>count / target - click one to highlight its cards${cmd.size ? ' · ★ the commander does it too' : ''}</span></div>${jobs || '<div class="adv-note">No jobs.</div>'}`
-    + (lines ? `<div class="adv-h" style="margin-top:var(--s3)">Winning lines <span>odds all pieces are drawn by ~turn ${escapeHtml(String(p.win_turn || '?'))}</span></div>${lines}` : '')
-    + (d.reasoning || d.check_reasoning ? `<details class="plan-why"><summary>How the plan was worked out (the model's reasoning, summarized)</summary>`
-        + (d.reasoning ? `<pre>${escapeHtml(d.reasoning)}</pre>` : '')
-        + (d.check_reasoning ? `<div class="adv-h" style="margin-top:var(--s2)">Card sort</div><pre>${escapeHtml(d.check_reasoning)}</pre>` : '') + `</details>` : '')
-    + `<div class="adv-note">From the advisor's deck analysis: counted from each card's text, not judged. Odds are a simple draw model (it only counts tutors that can find a named piece) - how often a line comes together naturally, not exact.</div>`;
-  if (d.can_compute) {
-    const b = document.createElement('button'); b.className = 'tb-btn'; b.textContent = 'Recalculate plan';
-    b.title = 'Work the plan out again from the list as it is now - for when the deck has changed direction. '
-      + 'One advisor call (about 5-10 cents)';
-    b.onclick = () => computePlan(b, true);
-    body.appendChild(b);
-  }
-  body.querySelectorAll('.plan-job').forEach(row => row.addEventListener('click', () => {
-    planFilter = planFilter === row.dataset.job ? null : row.dataset.job;
-    body.querySelectorAll('.plan-job').forEach(r => r.classList.toggle('on', r.dataset.job === planFilter));
-    applyPlanFilter();
-  }));
-}
-// why a calculated target is the number it is (the Plan panel's hover text)
-function targetWhy(key, tg) {
-  if (!tg) return '';
-  if (key === 'ramp') return `With ${tg.lands.target} lands, ${tg.ramp.target} ramp reaches ${tg.threshold} mana by turn ${tg.mana.turn} in ${Math.round(100 * tg.mana.p)}% of games (simulated)`;
-  if (key === 'card_flow') return tg.card_flow.line
-    ? (tg.card_flow.line_reachable ? `Enough to draw into "${tg.card_flow.line}" by the win turn ${Math.round(100 * tg.card_flow.p_target)}% of games (now ${Math.round(100 * tg.card_flow.p_now)}%)`
-      : `Draw alone won't assemble "${tg.card_flow.line}" most games - it needs more copies or tutors`) + `; at least ${tg.card_flow.floor} for this threshold`
-    : `At least ${tg.card_flow.floor} for this threshold`;
-  if (key === 'interaction') return `Stance: ${tg.interaction.stance}${tg.interaction.stance_why ? ' - ' + tg.interaction.stance_why : ''}. Wants ~${tg.interaction.wipes_want}+ wipes and ~${tg.interaction.protection_want}+ protection`;
-  return '';
-}
-function targetSummary(d, tg) {
-  const mt = tg.mana_test || {}, lands = tg.lands || {};
-  const over = mt.total > mt.budget;
-  return `<div class="adv-note plan-targets">Mana threshold <b>${tg.threshold}</b> (${escapeHtml((tg.threshold_cards || []).join(', '))}) by turn ${tg.mana.turn}`
-    + ` · lands <b>${lands.now}/${lands.target}</b> + ramp ${tg.ramp.now}/${tg.ramp.target} make it ${Math.round(100 * tg.mana.p)}% of games (this list: ${Math.round(100 * tg.mana.p_now)}%)`
-    + ` · total mana test ~${mt.total} of a B${tg.bracket} game's ~${mt.budget}${over ? ' <b>- over</b>' : ''}`
-    + ((tg.low_floor || []).length > 6 ? ` · <b>low floor</b>: ${tg.low_floor.length} engine pieces that need other cards` : '') + `</div>`;
-}
-// highlight the filtered job's cards (dim the rest); tiles also get the card's jobs in their hover title
-function applyPlanFilter() {
-  const d = planState.data;
-  const jg = jobGroups();  // your job overrides applied
-  const job = planFilter && d && d.ready ? ((jg && jg.jobs) || d.jobs || []).find(j => j.key === planFilter) : null;
-  const hits = new Set(((job && job.members) || []).map(lc));
-  const cmdHit = job && (d.cmd_jobs || []).includes(job.key);
-  for (const [name, tile] of deckTiles) {
-    const c = deckFind(name);
-    const hit = hits.has(name) || (cmdHit && c && isCommander(c));
-    tile.classList.toggle('plan-hit', !!job && hit);
-    tile.classList.toggle('plan-dim', !!job && !hit);
-    const mine = jg && c && !isCommander(c) ? cardJobs(c, jg) : (planCardInfo(name) || {}).jobs || [];
-    const base = tile.title.split('\nPlan jobs:')[0];
-    tile.title = mine.length ? `${base}\nPlan jobs: ${mine.map(jobLabel).join(', ')}` : base;
-  }
 }
 
 // Rulebreaker commanders (Mystery Booster Commander Edition): cards they allow outside the
@@ -2958,7 +2747,7 @@ function buildToolbar() {
     + '<button type="button" data-view="stacks" title="Stacks: a column per group, cards overlapped - hover one to open it">Stacks</button>'
     + '<button type="button" data-view="grid" title="Grid: every card shown whole">Grid</button></div>'
     + '<div class="seg view-seg group-seg" role="group" aria-label="Group cards by">'
-    + '<button type="button" data-group="jobs" title="Group by job: what each card does for this deck. The deck plan\'s own jobs when there is one, else the basic jobs from Scryfall\'s tags (ramp, card flow, interaction...)">Jobs</button>'
+    + '<button type="button" data-group="jobs" title="Group by job: ramp, card flow, interaction and so on, by what each card does in this deck. Drag a card to another group to change its job.">Jobs</button>'
     + '<button type="button" data-group="type" title="Group by card type: creatures, instants, sorceries...">Type</button></div>'
     + '<button class="tb-btn tb-icon" id="undoBtn" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>';
   const input = tb.querySelector('#addCardInput');
@@ -3083,55 +2872,21 @@ function renderDeck() {
   }
   if (warns.childNodes.length) head.appendChild(warns);
   deckView.appendChild(head);
+  if (wantsPlan() && !(sortBusy === deck && !deck.read)) deckView.appendChild(deck.read ? readAsk() : planAsk());
   if (building()) deckView.append(buildPanel(comp), mentionView);
   else if (mentionView.parentNode !== cardsEl) cardsEl.appendChild(mentionView);
-  if (deck.cards.length) deckView.append(templatePanel(comp), statsPanel(), advancedPanel(comp), oddsPanel(comp), goldfishPanel(comp), planPanel());
+  if (deck.cards.length) deckView.append(templatePanel(comp), statsPanel(), advancedPanel(comp), oddsPanel(comp), goldfishPanel(comp));
   refreshCompanion();
 
-  // group -> cards: by the plan's jobs when there is a plan and Jobs is picked, else in taxonomy
-  // order (plus any custom role names at the end)
+  // group -> cards: by card type, or by job in taxonomy order (plus any custom role names at the end)
   const byType = deckGrouping() === 'type';
-  const byJob = !byType && deck.cards.length ? jobGroups() : null;
-  if (deck.cards.length) schedulePlan();  // the plan's jobs also feed the card editor and the Plan panel
-  const NOJOB = 'No job in the plan';
-  const groupOf = c => isCommander(c) ? 'Commander' : byType ? TYPE_GROUP[mainType(c)]
-    : !byJob ? cardGroup(c)
-    : c.is_land ? 'Lands'  // lands (MDFCs included) are their own category, whatever else they do
-    : byJob.of.has(lc(c.name)) ? 'job:' + byJob.of.get(lc(c.name)) : NOJOB;
+  const groupOf = c => isCommander(c) ? 'Commander' : byType ? TYPE_GROUP[mainType(c)] : cardGroup(c);
   const byGroup = {};
   for (const c of deck.cards) (byGroup[groupOf(c)] = byGroup[groupOf(c)] || []).push(c);
   const order = byType ? ['Commander', ...TYPE_ORDER.filter(t => t !== 'Land').map(t => TYPE_GROUP[t]), 'Other', 'Lands']
-    : byJob ? ['Commander', ...byJob.jobs.map(j => 'job:' + j.key), NOJOB, 'Lands']
     : DECK_ROLES.concat(Object.keys(byGroup).filter(g => !DECK_ROLES.includes(g)));
-  if (!byType && deck.cards.length && !byJob) {
-    // no plan to group by yet: the basic jobs from Scryfall's tags - say why, and offer to work one out
-    const d = planState.data || {};
-    const gn = document.createElement('div'); gn.className = 'group-note';
-    const nonCmd = deck.cards.reduce((a, c) => a + (isCommander(c) ? 0 : (c.qty || 1)), 0);
-    const basic = 'Basic jobs, from Scryfall\'s card tags';
-    gn.textContent = !(deck.commander || []).length ? `${basic} - set a commander to get this deck's own jobs.`
-      : d.skipped || nonCmd < 40 ? `${basic} - this deck's own jobs show once the list has 40 cards besides the commander (${nonCmd} now).`
-      : planState.loading && !planState.data ? 'Loading the plan…'
-      : d.computing ? `${basic} - the advisor is working out this deck's own jobs…`
-      : `${basic} - no plan for this list yet.`;
-    if ((deck.commander || []).length && nonCmd >= 40 && !d.computing && d.can_compute && !d.ready) {
-      const b = document.createElement('button'); b.className = 'tb-btn'; b.textContent = 'Work out the plan';
-      b.title = 'One advisor call (about 5-10 cents): finds the jobs this deck needs and which cards fill them';
-      b.onclick = () => computePlan(b);
-      gn.appendChild(b);
-    }
-    deckView.appendChild(gn);
-  } else if (byJob && planState.data.stale) {
-    const gn = document.createElement('div'); gn.className = 'group-note';
-    gn.textContent = 'Jobs from an earlier version of this list - new cards sit under "No job in the plan" until it refreshes.';
-    if (planState.data.can_compute) {
-      const b = document.createElement('button'); b.className = 'tb-btn'; b.textContent = 'Refresh';
-      b.title = 'Recount for this exact list (free when the plan can be reused; otherwise one advisor call)';
-      b.onclick = () => computePlan(b);
-      gn.appendChild(b);
-    }
-    deckView.appendChild(gn);
-  }
+  const sn = sortNote(); if (sn) deckView.appendChild(sn);
+  scheduleSort();
   const ident = commanderIdentity();
   deckTiles = new Map();
   // Stacks: each group is a column of overlapping cards (title bars showing, hover opens one),
@@ -3146,19 +2901,8 @@ function renderDeck() {
     section.dataset.group = g;
     const title = document.createElement('div'); title.className = 'role-group-title';
     const n = cards.reduce((s, c) => s + (c.qty || 1), 0);
-    const job = byJob && g.startsWith('job:') ? byJob.jobs.find(j => 'job:' + j.key === g) : null;
-    if (job) {
-      // a job's title: its count / target in a well-built version (a card filling two jobs counts in both)
-      section.dataset.job = job.key;
-      const f = jobFlag(job);
-      title.innerHTML = `<span>${escapeHtml(jobLabel(job.key))} · ${n}</span>`
-        + `<span class="rg-meta ${f}">${job.count}/${job.target || 0}${f === 'thin' ? ' THIN' : f === 'over' ? ' OVER' : ''}</span>`;
-      title.title = `${job.description || job.key}\n${job.count} card(s) fill it / ${job.target || 0} in a well-built version`
-        + ` - cards that also fill an earlier job are counted here but shown there. Drag a card here to give it this job.`;
-    } else {
-      if (byType) section.dataset.type = g;
-      title.textContent = `${byJob || byType ? g : basicLabel(g)} · ${n}`;
-    }
+    if (byType) section.dataset.type = g;
+    title.textContent = `${byType ? g : basicLabel(g)} · ${n}`;
     const grid = document.createElement('div'); grid.className = 'role-grid';
     for (const c of cards) grid.appendChild(deckCardTile(c, ident));
     section.appendChild(title); section.appendChild(grid);
@@ -3168,7 +2912,6 @@ function renderDeck() {
   }
   groupsEl._sections = [...groupsEl.children];  // role order, for re-laying out the stacks
   layoutStacks();
-  if (planState.data) applyPlanFilter();  // job highlight + per-card jobs on the new tiles
   if (!deck.maybe) deck.maybe = [];
   deckView.appendChild(maybeSection());
   cardsEl.scrollTop = scroll;
@@ -3198,7 +2941,7 @@ function deckCardTile(c, ident) {
   const tile = document.createElement('div');
   tile.className = 'card-tile' + (isGC(c) ? ' gc' : '') + (isCommander(c) ? ' commander' : '');
   if (offColorFor(c, ident)) tile.classList.add('offcolor');
-  tile.title = c.name + (c.qty > 1 ? ` (x${c.qty})` : '') + ' - click to edit, drag to change role';
+  tile.title = c.name + (c.qty > 1 ? ` (x${c.qty})` : '') + ' - click to edit, drag to change its group' + (sortedIn(c) && c.sorted.why ? '\n' + c.sorted.why : '');
   if (c.image) {
     const img = document.createElement('img'); img.loading = 'lazy'; img.src = c.image; img.alt = c.name; img.draggable = false;
     tile.appendChild(img);
@@ -3226,8 +2969,7 @@ function deckCardTile(c, ident) {
 function bindDropZone(section) {
   section.addEventListener('dragover', (e) => {
     e.preventDefault(); e.dataTransfer.dropEffect = isOwnDrag(e) ? 'move' : 'copy'; section.classList.add('drop-over');
-    setDropHint(section.dataset.job ? `${dragFrom === 'deck' ? 'Move to' : 'Add to'} ${jobLabel(section.dataset.job)}`
-      : section.dataset.type && section.dataset.group !== 'Commander' ? (dragFrom === 'deck' ? 'Grouped by type - switch to Jobs to move it' : 'Add to the deck')
+    setDropHint(section.dataset.type && section.dataset.group !== 'Commander' ? (dragFrom === 'deck' ? 'Grouped by type - switch to Jobs to move it' : 'Add to the deck')
       : `${dragFrom === 'deck' ? 'Move to' : 'Add to'} ${basicLabel(section.dataset.group)}`);
   });
   section.addEventListener('dragleave', (e) => { if (!section.contains(e.relatedTarget)) section.classList.remove('drop-over'); });
@@ -3239,13 +2981,60 @@ function bindDropZone(section) {
       // a card's type isn't something you set: drops add new cards, moves do nothing
       if (d.from === 'deck' || (d.from === 'text' && deckFind(d.name))) return;
       dropOnDeckGroup(d, null);
-    } else if (section.dataset.job || section.dataset.group === 'No job in the plan') {
-      // job groups: a deck card dropped here takes that job (your override); a new card is added first
-      const job = section.dataset.job || '__none';
-      if (d.from === 'deck' || (d.from === 'text' && deckFind(d.name))) { const g0 = jobGroups(); setCardJob(d.name, job, g0 && g0.of.get(lc(d.name))); return; }
-      dropOnDeckGroup(d, null).then(() => { if (deckFind(d.name)) setCardJob(d.name, job); });
     } else dropOnDeckGroup(d, section.dataset.group);
   });
+}
+
+// ---- the one line the advisor most needs: how this deck wins (deck.intake.plan, also in the Brief) ----
+function wantsPlan() {
+  return !building() && (deck.commander || []).length && !((deck.intake || {}).plan || '').trim() && !deck.planAskOff
+    && deck.cards.reduce((a, c) => a + (c.qty || 1), 0) >= 40;
+}
+let planDraft = '';  // what's typed so far survives a redraw
+const EMPTY_BRIEF = { plan: '', styles: [], keep: [], avoid: [], avoidNote: '', budget: '', notes: '' };
+// The advisor's read of the deck (deck.read, from the sorter). It stays on this page until the player
+// confirms or corrects it: then it's the gameplan, and their answers are what those cards are for.
+function readAsk() {
+  const r = deck.read, f = document.createElement('form'); f.className = 'plan-ask read-ask';
+  const qs = (r.questions || []).filter(q => deckFind(q.card));
+  f.innerHTML = '<label for="readIn"><b>Is this how your deck works?</b> Fix anything that’s off. The advisor only uses what you save.</label>'
+    + '<textarea id="readIn" rows="3" maxlength="400" ' + NO_AUTOFILL + '></textarea>'
+    + ((r.shows || []).length ? '<div class="read-shows">Going by ' + r.shows.map(escapeHtml).join(', ') + '.</div>' : '')
+    + qs.map((q, i) => `<label for="readQ${i}"><b>${escapeHtml(q.card)}:</b> ${escapeHtml(q.ask)}</label><input id="readQ${i}" maxlength="200" placeholder="Optional" ${NO_AUTOFILL}>`).join('')
+    + '<button class="tb-btn">Save</button><button type="button" class="tb-btn">Not now</button>';
+  const ta = f.querySelector('textarea'), ins = [...f.querySelectorAll('input')];
+  ta.value = r.draft ?? r.text; ins.forEach((el, i) => { el.value = qs[i].answer || ''; });
+  f.oninput = () => { r.draft = ta.value; ins.forEach((el, i) => { qs[i].answer = el.value; }); };  // survives a redraw
+  f.onsubmit = e => {
+    e.preventDefault();
+    const v = ta.value.trim(); if (!v) { ta.focus(); return; }
+    pushUndo();
+    const notes = Object.assign({}, (deck.intake || {}).cardNotes);
+    qs.forEach(q => { if ((q.answer || '').trim()) notes[q.card] = q.answer.trim(); });
+    const same = v === r.text && deck.sortedFor === sortKey(deck) && !qs.some(q => (q.answer || '').trim());
+    deck.intake = Object.assign({}, EMPTY_BRIEF, deck.intake || {}, { plan: v }, Object.keys(notes).length ? { cardNotes: notes } : {});
+    if (same) deck.sortedFor = sortKey(deck);  // sorted with this very read in mind: nothing to redo
+    delete deck.read;
+    deckChanged(); showToast('Saved. You can change it under Brief.');
+  };
+  f.lastChild.onclick = () => { deck.planAskOff = true; deckChanged(); };
+  return f;
+}
+function planAsk() {
+  const f = document.createElement('form'); f.className = 'plan-ask';
+  f.innerHTML = '<label for="planAskIn">How does this deck win? One sentence helps the advisor judge cards your way.</label>'
+    + '<input id="planAskIn" maxlength="400" placeholder="e.g. wipe the board with artifact removal, then swing with a huge commander" ' + NO_AUTOFILL + '>'
+    + '<button class="tb-btn">Save</button><button type="button" class="tb-btn">Not now</button>';
+  f.querySelector('input').value = planDraft;
+  f.oninput = () => { planDraft = f.querySelector('input').value; };
+  f.onsubmit = e => {
+    e.preventDefault(); planDraft = '';
+    const v = f.querySelector('input').value.trim(); if (!v) return;
+    deck.intake = Object.assign({ styles: [], keep: [], avoid: [], avoidNote: '', budget: '', notes: '' }, deck.intake || {}, { plan: v });
+    deckChanged(); showToast('Saved. You can change it under Brief.');
+  };
+  f.lastChild.onclick = () => { deck.planAskOff = true; deckChanged(); };
+  return f;
 }
 
 // ---- mutations ----
@@ -3310,6 +3099,7 @@ function setCardRole(name, role) {
   const c = deckFind(name); if (!c) return;
   pushUndo();
   c.role = role || null;
+  if (jobKeys(c).length) { const own = jobKeys(c).filter(k => !JOB_ROLE[k]); c.job = own.length ? own : null; }  // the new pick wins
   deckChanged();
   if (editorName) renderEditor(c);
 }
@@ -3339,12 +3129,8 @@ function decklistText(format) {
   if (format === 'plain')
     return cmdrs.concat(rest).map(c => `${c.qty || 1} ${c.name}`).join('\n') + (comp ? `\n\nCompanion\n1 ${comp.name}` : '');
   if (format === 'archidekt') {
-    // each card's job becomes its Archidekt category ("1x Sol Ring [Ramp]"): the plan's job when there
-    // is a plan, else its basic job - the same grouping as the canvas
-    const jg = jobGroups();
-    const cat = c => c.is_land ? 'Land'
-      : jg ? (jg.of.has(lc(c.name)) ? jobLabel(jg.of.get(lc(c.name))) : 'No job')
-      : basicLabel(cardGroup(c));
+    // each card's job becomes its Archidekt category ("1x Sol Ring [Ramp]"), the same grouping as the canvas
+    const cat = c => c.is_land ? 'Land' : basicLabel(cardGroup(c));
     const clean = s => String(s).replace(/[\[\],{}^]/g, ' ').trim();
     return cmdrs.map(c => `${c.qty || 1}x ${c.name}${pr(c)} [Commander{top}]`).concat(rest.map(c => `${c.qty || 1}x ${c.name}${pr(c)} [${clean(cat(c))}]`))
       .concat(comp ? [`1x ${comp.name} [Companion]`] : []).join('\n');
@@ -3596,7 +3382,7 @@ function renderIntake(opts) {
     deck.bracket = bracket;
     deck.intake = { plan: $('.in-plan').value.trim(), styles, keep, avoid,
                     avoidNote: $('.in-avoid-note').value.trim(), budget: $('.in-budget').value.trim(),
-                    notes: $('.in-notes').value.trim() };
+                    notes: $('.in-notes').value.trim(), ...((deck.intake || {}).cardNotes ? { cardNotes: deck.intake.cardNotes } : {}) };
     const finish = () => { deckChanged(); closeIntake(true); };
     if (!compPick) { deck.companion = null; finish(); return; }
     if (deck.companion && lc(deck.companion.name) === lc(compPick)) { finish(); return; }
@@ -3658,7 +3444,29 @@ function openEntries() {
   const last = lastAssistantEntry();
   return conversation.filter(m => m.role === 'assistant' && (m === last || m.keepOpen) && entryPending(m));
 }
-const propLabel = p => p.cut && p.add ? `swap ${p.cut} → ${p.add}` : p.add ? `add ${p.add}` : `cut ${p.cut}`;
+// A swap can come with 2-3 possible cuts (p.options = [{cut, loses, warn}]): p.cut stays empty until the
+// player picks one, and until then the swap can't be accepted, previewed or counted.
+const needsCut = p => p.status === 'pending' && !!(p.options || []).length && !p.cut;
+const isKept = name => (((deck && deck.intake) || {}).keep || []).some(k => lc(k) === lc(name));
+const cutOpen = name => !!deckFind(name) && !isKept(name);
+// "Never cut this": the deck's must-keep list, which the server enforces on every later suggestion
+function setKept(name, on) {
+  const b = Object.assign({ plan: '', styles: [], keep: [], avoid: [], avoidNote: '', budget: '', notes: '' }, deck.intake || {});
+  b.keep = (b.keep || []).filter(k => lc(k) !== lc(name)).concat(on ? [name] : []);
+  deck.intake = b;
+}
+function neverCut(name, entry, bubble) {
+  const c = deckFind(name); if (!c) return;
+  pushUndo(); setKept(c.name, true);
+  for (const m of openEntries()) for (const p of m.proposals || []) {
+    if (p.status !== 'pending' || lc(p.cut) !== lc(c.name)) continue;
+    if ((p.options || []).length) { delete p.cut; delete p.cutImage; }
+    else { p.status = 'protected'; p.keptHere = true; }
+  }
+  afterDecision(entry, bubble, `${c.name} won't be suggested as a cut in this deck`);
+  refreshOpenBatches(entry);
+}
+const propLabel = p => needsCut(p) ? `add ${p.add} (cut one of ${p.options.map(o => o.cut).join(' / ')})` : p.cut && p.add ? `swap ${p.cut} → ${p.add}` : p.add ? `add ${p.add}` : `cut ${p.cut}`;
 // "Still open" note for app messages that leave other proposals pending, so the advisor doesn't
 // read them as skipped or propose them again. `except` = proposals this message is about.
 function stillOpenNote(except) {
@@ -3731,9 +3539,10 @@ function fillExtras(box, entry, bubble) {
     head.innerHTML = `<span>Proposed changes · ${props.length}</span>`;
     if (pending.length > 1 && deck) {
       const all = document.createElement('button'); all.className = 'prop-btn ok'; all.textContent = 'Accept all';
-      all.onclick = async () => { pushUndo(); for (const p of pending) await acceptProposal(p, true); afterDecision(entry, bubble, `Accepted ${pending.length} changes`); };
+      if (pending.some(needsCut)) { all.disabled = true; all.title = 'Pick a cut for each swap first'; }
+      all.onclick = async () => { pushUndo(); for (const p of pending) await acceptProposal(p, true); afterDecision(entry, bubble, `Accepted ${pending.filter(p => p.status === 'accepted').length} changes`); };
       const none = document.createElement('button'); none.className = 'prop-btn'; none.textContent = 'Reject all';
-      none.onclick = () => { pending.forEach(p => { p.status = 'rejected'; }); afterDecision(entry, bubble); };
+      none.onclick = () => { pending.forEach(rejectProposal); afterDecision(entry, bubble); };
       head.append(all, none);
     }
     box.appendChild(head);
@@ -3784,18 +3593,54 @@ function startDeckCard(sd, entry, bubble) {
   }
   return box;
 }
+// Turning down a swap with several cuts is a no to the add: "None of these cuts" is there for the cuts
+function rejectProposal(p) {
+  if ((p.options || []).length) { delete p.cut; delete p.cutImage; }
+  p.status = 'rejected';
+}
+function cutPicker(p, entry, bubble) {
+  const box = document.createElement('fieldset'); box.className = 'prop-cuts';
+  const lg = document.createElement('legend'); lg.textContent = 'Which card would you cut for it?'; box.appendChild(lg);
+  const group = 'cut-' + (p.id || Math.random().toString(36).slice(2));
+  for (const o of p.options) {
+    const c = deckFind(o.cut), kept = isKept(o.cut);
+    if (c && c.image) o.image = c.image;
+    const other = openEntries().flatMap(m => m.proposals || []).find(q => q !== p && q.status === 'pending' && q.cut && lc(q.cut) === lc(o.cut));
+    const free = cutOpen(o.cut) && !other;
+    const row = document.createElement('div'); row.className = 'cut-opt' + (p.cut === o.cut ? ' sel' : '') + (free ? '' : ' off');
+    const why = kept ? 'You’re keeping this one.' : !c ? 'No longer in the deck.' : other ? `Already the cut for ${other.add || 'another change'}.` : o.loses || '';
+    row.innerHTML = `<label><input type="radio" name="${group}"${p.cut === o.cut ? ' checked' : ''}${free ? '' : ' disabled'}>`
+      + (o.image ? `<img src="${escapeHtml(o.image)}" alt="">` : '')
+      + `<span><b>${escapeHtml(o.cut)}</b>${escapeHtml(why)}${free && o.warn ? ` <em>(${escapeHtml(o.warn)})</em>` : ''}</span></label>`;
+    row.querySelector('input').onchange = () => { p.cut = o.cut; saveState(); renderTurnExtras(entry, bubble); };
+    const im = row.querySelector('img');
+    if (im) im.onclick = e => { e.preventDefault(); openLightbox({ img: o.image, imgBack: (c && c.image_back) || null, canonical: o.cut, scryfall: (c && c.scryfall_uri) || null }); };
+    if (c) {
+      const k = document.createElement('button'); k.type = 'button'; k.className = 'prop-btn keep';
+      k.textContent = kept ? '↶ Undo' : 'Never cut this';
+      k.title = kept ? 'Let the advisor suggest cutting it again' : "Protects this card: the advisor can't suggest cutting it from this deck again";
+      k.onclick = () => { if (kept) { pushUndo(); setKept(o.cut, false); deckChanged(); renderTurnExtras(entry, bubble); } else neverCut(o.cut, entry, bubble); };
+      row.appendChild(k);
+    }
+    box.appendChild(row);
+  }
+  return box;
+}
 function proposalCard(p, entry, bubble) {
   const card = document.createElement('div');
+  const picking = p.status === 'pending' && !!(p.options || []).length;
+  if (picking && p.cut && !cutOpen(p.cut)) { delete p.cut; delete p.cutImage; }  // cut or protected meanwhile
   card.className = 'prop-card ' + p.status;
   const cutCard = p.cut && deckFind(p.cut);
   if (cutCard && cutCard.image) p.cutImage = cutCard.image;  // remember it for after the cut
   const thumb = (src, cls) => src ? `<img class="prop-thumb ${cls}" src="${escapeHtml(src)}" alt="">` : '';
-  const verb = p.cut && p.add ? 'Swap' : p.add ? 'Add' : 'Cut';
+  const verb = (p.cut || picking) && p.add ? 'Swap' : p.add ? 'Add' : 'Cut';
   card.innerHTML = `<div class="prop-thumbs">${thumb(p.cutImage, 'out')}${p.cut && p.add ? '<span class="prop-arrow">→</span>' : ''}${thumb(p.addCard && p.addCard.image, 'in')}</div>
     <div class="prop-body"><div class="prop-title"><span class="prop-verb">${verb}</span> ${p.cut ? `<s>${escapeHtml(p.cut)}</s>` : ''}${p.cut && p.add ? ' → ' : ''}${p.add ? `<b>${p.qty > 1 ? p.qty + '× ' : ''}${escapeHtml(p.add)}</b>` : ''}
       ${p.addCard && isGC(p.addCard) ? '<span class="prop-gc">game changer</span>' : ''}</div>
       <div class="prop-reason"></div><div class="prop-rc" hidden></div><div class="prop-actions"></div></div>`;
   card.querySelector('.prop-reason').textContent = p.reason || '';
+  if (picking && deck && !p.reconsidering) card.querySelector('.prop-reason').after(cutPicker(p, entry, bubble));
   if (p.reconsider && p.reconsider.answer) {
     // the second opinion and the advisor's re-judgement, right on the card
     const rc = card.querySelector('.prop-rc'); rc.hidden = false;
@@ -3811,7 +3656,8 @@ function proposalCard(p, entry, bubble) {
     actions.innerHTML = '<span class="prop-status">↻ Reconsidering this one…</span>';
   } else if (p.status === 'pending' && deck) {
     const ok = document.createElement('button'); ok.className = 'prop-btn ok'; ok.textContent = 'Accept';
-    ok.onclick = async () => { ok.disabled = true; await acceptProposal(p); afterDecision(entry, bubble, verb === 'Swap' ? `Swapped ${p.cut} → ${p.add}` : `${verb === 'Add' ? 'Added' : 'Cut'} ${p.add || p.cut}`); };
+    if (needsCut(p)) { ok.disabled = true; ok.title = 'Pick a cut first'; }
+    ok.onclick = async () => { ok.disabled = true; await acceptProposal(p); if (p.status !== 'accepted') { renderTurnExtras(entry, bubble); return; } afterDecision(entry, bubble, verb === 'Swap' ? `Swapped ${p.cut} → ${p.add}` : `${verb === 'Add' ? 'Added' : 'Cut'} ${p.add || p.cut}`); };
     // Maybe is a final answer like the other two ("I like it, but show me more / tell me why"):
     // an add (or a swap) goes on the deck's Maybe board, where the player can still add or drop it.
     // On a cut it means "not sure about cutting this": the card stays in the deck, nothing goes on
@@ -3819,19 +3665,32 @@ function proposalCard(p, entry, bubble) {
     const mb = document.createElement('button'); mb.className = 'prop-btn maybe'; mb.textContent = 'Maybe';
     mb.title = verb === 'Cut' ? "Not sure about cutting it - it stays in the deck for now"
                               : "Interested, but not sure yet - saves it to your Maybe board";
+    if (needsCut(p)) { mb.disabled = true; mb.title = 'Pick a cut first'; }
     mb.onclick = () => {
       if (verb === 'Cut') { p.status = 'unsure'; afterDecision(entry, bubble, `Kept ${p.cut} - cut undecided`); }
       else { setMaybe(p, true); p.status = 'maybe'; afterDecision(entry, bubble, `Saved ${p.add || p.cut} to Maybe`); }
     };
     const no = document.createElement('button'); no.className = 'prop-btn'; no.textContent = 'Reject';
-    no.onclick = () => { p.status = 'rejected'; afterDecision(entry, bubble); };
+    no.onclick = () => { rejectProposal(p); afterDecision(entry, bubble); };
+    if (picking) no.title = "Not interested in this add. If it's only the cuts, press None of these cuts";
     // Reconsider: the note is the player's second opinion; the advisor re-checks just this one
     const rc = document.createElement('button'); rc.className = 'prop-btn reconsider'; rc.textContent = 'Reconsider';
     rc.title = 'Ask the advisor to rethink this one - write your second opinion in the note first';
     rc.onclick = () => reconsiderProposal(p, entry, bubble, note);
     actions.append(ok, mb, no, rc);
+    if (picking) {
+      const nc = document.createElement('button'); nc.className = 'prop-btn'; nc.textContent = 'None of these cuts';
+      nc.title = "Keeps the add in play and tells the advisor to look for a different cut";
+      nc.onclick = () => { delete p.cut; delete p.cutImage; p.status = 'nocut'; afterDecision(entry, bubble); };
+      no.after(nc);
+    } else if (cutCard) {
+      const k = document.createElement('button'); k.className = 'prop-btn'; k.textContent = 'Never cut this';
+      k.title = `Protects ${p.cut}: the advisor can't suggest cutting it from this deck again`;
+      k.onclick = () => neverCut(p.cut, entry, bubble);
+      no.after(k);
+    }
   } else {
-    actions.innerHTML = `<span class="prop-status">${p.status === 'accepted' ? '✓ Accepted' : p.status === 'rejected' ? '✗ Rejected' : p.status === 'maybe' ? '? Maybe - saved to your Maybe board' : p.status === 'unsure' ? '? Undecided - kept in deck' : p.status === 'superseded' ? '⇄ Replaced by the advisor\'s new proposal' : p.status === 'withdrawn' ? '✗ Withdrawn - the advisor agreed with you' : p.status === 'skipped' ? '– Skipped' : 'No deck loaded'}</span>`;
+    actions.innerHTML = `<span class="prop-status">${p.status === 'accepted' ? '✓ Accepted' : p.status === 'rejected' ? '✗ Rejected' : p.status === 'maybe' ? '? Maybe - saved to your Maybe board' : p.status === 'unsure' ? '? Undecided - kept in deck' : p.status === 'nocut' ? 'None of those cuts - still open to the add' : p.status === 'protected' ? `✓ ${escapeHtml(p.cut || '')} stays - it won't be suggested as a cut again` : p.status === 'superseded' ? '⇄ Replaced by the advisor\'s new proposal' : p.status === 'withdrawn' ? '✗ Withdrawn - the advisor agreed with you' : p.status === 'skipped' ? '– Skipped' : 'No deck loaded'}</span>`;
     if (canUndoDecision(p, entry)) {
       const u = document.createElement('button'); u.className = 'prop-btn prop-undo'; u.textContent = '↶ Undo';
       u.title = 'Take this decision back';
@@ -3865,6 +3724,8 @@ function proposalCard(p, entry, bubble) {
 // Apply one proposal to the deck. `quiet` = the caller already took the undo snapshot (Accept all).
 async function acceptProposal(p, quiet) {
   if (!deck || (p.status !== 'pending' && p.status !== 'maybe')) return;
+  if (needsCut(p)) return;
+  if (p.status === 'pending' && p.cut && !deckFind(p.cut)) { showToast(`${p.cut} is no longer in the deck, so that swap is still open`); return; }
   if (!quiet) pushUndo();  // Accept all takes one snapshot for the whole batch
   setMaybe(p, false);
   const applied = {};  // exactly what this accept changed, so Undo can reverse just that
@@ -3895,7 +3756,7 @@ async function acceptProposal(p, quiet) {
 // that reply). Accepting is reversed exactly (the added card out, the cut card back), Maybe comes
 // off the board, and the suggestion goes back to waiting on a decision.
 function canUndoDecision(p, entry) {
-  return !!deck && ['accepted', 'rejected', 'maybe', 'unsure', 'withdrawn'].includes(p.status)
+  return !!deck && ['accepted', 'rejected', 'maybe', 'unsure', 'withdrawn', 'nocut', 'protected'].includes(p.status)
     && ((entry === lastAssistantEntry() && conversation[conversation.length - 1] === entry)
         || (!!entry.keepOpen && !entry.continued));  // an earlier batch still open (see keepOpen)
 }
@@ -3933,14 +3794,15 @@ async function reconsiderProposal(p, entry, bubble, noteEl) {
   try {
     const r = await fetch('/proposal/reconsider', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ deck: deckForChat(), note: why, history,
-                             proposal: { cut: p.cut || '', add: p.add || '', qty: p.qty || 1, reason: p.reason || '' } }) });
+                             proposal: { cut: p.cut || '', add: p.add || '', qty: p.qty || 1, reason: p.reason || '',
+                                         options: (p.options || []).map(o => o.cut).filter(cutOpen) } }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.verdict) throw new Error(d.error || d.detail || `error ${r.status}`);
     const rc = { note: why, verdict: d.verdict, answer: d.answer || '' };
     if (d.verdict === 'withdraw') { p.status = 'withdrawn'; withdrawn = true; }
     else if (d.verdict === 'replace' && d.proposal) {
       rc.was = propLabel(p);
-      for (const k of ['cut', 'add', 'qty', 'addCard', 'cutImage', 'cutBack', 'cutUri']) delete p[k];
+      for (const k of ['cut', 'options', 'add', 'qty', 'addCard', 'cutImage', 'cutBack', 'cutUri']) delete p[k];
       const np = d.proposal;
       Object.assign(p, { reason: np.reason || '' }, np.cut ? { cut: np.cut } : {}, np.add ? { add: np.add, addCard: np.addCard } : {},
                     np.qty > 1 ? { qty: np.qty } : {});
@@ -3969,6 +3831,7 @@ function revertDecision(p) {
       if (a.cutCommander && (deck.commander || []).length < 2) deck.commander = (deck.commander || []).concat(a.cutCard.name);
     }
   } else if (p.status === 'maybe') setMaybe(p, false);
+  else if (p.status === 'protected' && p.keptHere && deck) { setKept(p.cut, false); delete p.keptHere; }
   delete p.applied;
   p.status = 'pending';
 }
@@ -4368,8 +4231,11 @@ function maybeAutoContinue(entry, bubble) {
     const n = s => all.filter(p => p.status === s).length;
     const acc = n('accepted'), may = n('maybe'), rej = n('rejected');
     const unsure = all.filter(p => p.status === 'unsure').map(p => p.cut);
+    const nocut = all.filter(p => p.status === 'nocut').map(p => p.add), kept = all.filter(p => p.status === 'protected').map(p => p.cut);
     const tally = `accepted ${acc}, ${may ? `maybe ${may}, ` : ''}rejected ${rej}`
-      + (unsure.length ? `, not sure about cutting ${unsure.join(', ')} (kept in the deck for now - the cut is undecided, weigh it again later or offer another cut for that slot)` : '');
+      + (unsure.length ? `, not sure about cutting ${unsure.join(', ')} (kept in the deck for now - the cut is undecided, weigh it again later or offer another cut for that slot)` : '')
+      + (nocut.length ? `, none of the cuts offered for ${nocut.join(', ')} (I haven't turned the add down)` : '')
+      + (kept.length ? `, keeping ${kept.join(', ')} for good` : '');
     // an older batch while a newer one is out: say which one, and what's still open
     const which = done.includes(last) ? '' : ' your earlier batch';
     const open = stillOpenNote();
@@ -4523,65 +4389,32 @@ function renderEditor(c) {
   if (isCommander(c)) flag('Commander');
   if (isGC(c)) flag('Game changer');
   if (off) flag('Outside commander identity', true);
-  // One set of job chips: the plan's jobs for this card (the job you gave it wins), then the
-  // Scryfall tags the plan doesn't already show - a tag naming the same job as a plan job
-  // (Target Interaction = Spot interaction) is the same chip, not two.
-  const pi = planCardInfo(c.name);
-  const planKeys = new Set(((planState.data || {}).jobs || []).map(j => j.key));
-  const jg0 = pi && !isCommander(c) ? jobGroups() : null;
-  const over = jg0 ? jg0.over.get(lc(c.name)) || null : null;
-  const myJobs = !pi ? [] : jg0 ? cardJobs(c, jg0) : (pi.jobs || []);
-  const jf = (t, tip) => { const s = document.createElement('span'); s.className = 'ed-flag job'; s.textContent = t; s.title = tip; $('.ed-flags').appendChild(s); return s; };
-  myJobs.forEach(j => {
-    const chip = jf(jobLabel(j), over ? 'A job you gave this card' : 'A job this card fills in the plan');
-    if (!jg0) return;
+  // jobs the player gave this card, then Scryfall's tags
+  jobKeys(c).filter(k => !JOB_ROLE[k]).forEach(k => {
+    const chip = document.createElement('span'); chip.className = 'ed-flag job'; chip.textContent = jobLabel(k); chip.title = 'A job you gave this card';
     const x = document.createElement('button'); x.className = 'ed-flag-x'; x.textContent = '×';
-    x.title = `Not a ${jobLabel(j).toLowerCase()} card in this deck - take this job off it`;
-    x.onclick = () => setCardJobs(c.name, myJobs.filter(k => k !== j));
-    chip.appendChild(x);
+    x.title = `Take "${jobLabel(k)}" off this card`; x.setAttribute('aria-label', x.title);
+    x.onclick = () => { pushUndo(); const left = jobKeys(c).filter(j => j !== k); c.job = left.length ? left : null; deckChanged(); renderEditor(c); };
+    chip.appendChild(x); $('.ed-flags').appendChild(chip);
   });
-  for (const r of c.roles || []) {
-    const core = basicCore(r, planKeys);
-    if (core && myJobs.includes(core)) continue;  // already shown as the plan's job
+  for (const r of sortedIn(c) || c.roles || []) {
     const t = document.createElement('span'); t.className = 'ed-flag tag'; t.textContent = basicLabel(r);
-    t.title = pi && core && planKeys.has(core)
-      ? `Scryfall tags it ${basicLabel(r)}, but the plan doesn't count it as ${jobLabel(core).toLowerCase()} for this deck`
-      : "From Scryfall's card tags";
-    $('.ed-flags').appendChild(t);
+    t.title = sortedIn(c) ? 'What it does in this deck' : "From Scryfall's card tags"; $('.ed-flags').appendChild(t);
   }
-  if (pi) {
-    (pi.lines || []).forEach(l => jf('piece of: ' + l, 'Part of this winning line'));
-    if (pi.cmd_synergy || pi.commander_synergy) jf('commander synergy', String(pi.cmd_synergy || pi.commander_synergy) === 'true' ? 'Its payoff comes from the commander' : String(pi.cmd_synergy || pi.commander_synergy));
-    if (!myJobs.length && !(pi.lines || []).length && !pi.is_land) jf('no plan job', "Fills none of the jobs the plan counts - a cut lead, not a verdict");
-  }
+  if (sortedIn(c) && c.sorted.why) { const w = document.createElement('div'); w.className = 'ed-why'; w.textContent = c.sorted.why; $('.ed-flags').after(w); }
   $('.ed-qty').textContent = c.qty || 1;
   $('.stepper').addEventListener('click', (e) => { const a = e.target.dataset.a; if (a) changeQty(c.name, a === 'inc' ? +1 : -1); });
-  // Job: the deck plan's jobs when there is a plan (Auto = the analysis' pick), else the basic jobs
-  // from Scryfall's tags (Auto = the first tag that matches)
+  // Job: Auto = the sorter's main group (else the first Scryfall tag), or the one the player picks
   const sel = $('.ed-role');
   const opt = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); return o; };
-  const jg = !isCommander(c) && jobGroups();
-  if (jg) {
-    const keys = new Set(jg.jobs.map(j => j.key));
-    const core = basicCore(c.role, keys);
-    const nat = keys.has(core) ? core : jg.auto.get(lc(c.name));
-    opt('', `Auto (${nat ? jobLabel(nat) : 'no job'})`);
-    const mine = jg.over.get(lc(c.name)), has = cardJobs(c, jg);
-    for (const j of jg.jobs) opt('job:' + j.key, (has.includes(j.key) ? '✓ ' : '') + jobLabel(j.key)).title =
-      (j.description || '') + (has.includes(j.key) ? '' : ' - adds it as the main job, keeping the others');
-    opt('job:__none', 'No job in the plan');
-    sel.value = !mine ? '' : mine.length ? 'job:' + mine[0] : 'job:__none';
-  } else {
-    opt('', `Auto (${basicLabel(autoGroup(c))})`);
-    for (const r of DECK_ROLES.filter(r => r !== 'Commander')) opt(r, basicLabel(r));
-    sel.value = c.role || '';
-  }
+  opt('', `Auto (${basicLabel(autoGroup(c))})`);
+  for (const r of DECK_ROLES.filter(r => r !== 'Commander')) opt(r, basicLabel(r));
+  sel.value = setRole(c) || '';
   // last entry: take the card out of the deck onto the Maybe board (same as dragging it there)
   opt('', '──────────').disabled = true;
   opt('__maybe', 'Maybe board (out of the deck)');
   sel.addEventListener('change', () => {
     if (sel.value === '__maybe') { closeEditor(); dropOnMaybe({ name: c.name, from: 'deck' }); }
-    else if (jg) setCardJob(c.name, sel.value ? sel.value.slice(4) : null);
     else setCardRole(c.name, sel.value);
   });
   const tags = $('.ed-tags'); tags.value = (c.tags || []).join(', ');
@@ -5341,7 +5174,6 @@ async function send(force, opts) {
     finishStream();
     try {
       if (onScreen() && opts.keepOpen) refreshOpenBatches();  // e.g. an empty or stopped reply
-      if (onScreen()) refreshPlan();  // the turn may have just computed this list's analysis
       // marked after streaming ends, so the Go back button is offered when it applies
       if (interrupted && onScreen() && bubble && bubble.isConnected) markInterrupted(bubble, !acc.trim());
     } catch (e) { reportError('send/after', e); }
@@ -5364,7 +5196,7 @@ function parseFrame(frame) {
 // ---- per-browser layout/text preferences (chat:deck ratio, card size, chat font) ----
 // Stored in localStorage: a convenience for this viewer only, never needed for correctness.
 const PREFS_KEY = 'brewbot_prefs_v1';
-const PREF_DEFAULTS = { canvasW: null, cardMin: 105, proseSerif: true, deckView: 'stacks' };
+const PREF_DEFAULTS = { canvasW: null, cardMin: 105, proseSerif: true, deckView: 'stacks', theme: 'light' };
 let prefs = { ...PREF_DEFAULTS };
 try { prefs = { ...PREF_DEFAULTS, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') }; } catch (e) {}
 function savePrefs() { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {} }
@@ -5418,13 +5250,15 @@ applyPrefs();
   const pop = document.createElement('div');
   pop.className = 'settings-pop'; pop.hidden = true;
   pop.innerHTML = `
+    <div class="row"><h4>Theme</h4>
+      <div class="seg"><button type="button" data-theme-pick="light">Light</button><button type="button" data-theme-pick="dark">Dark</button><button type="button" data-theme-pick="auto" title="Match this device">Auto</button></div></div>
     <div class="row"><h4>Card size</h4>
       <input type="range" id="setCard" min="90" max="340" step="5" aria-label="Card size"></div>
     <div class="row set-ai"><h4>Chat text</h4>
       <div class="seg"><button type="button" data-serif="1">Cormorant</button><button type="button" data-serif="0">Karla</button></div></div>
     <div class="row set-ai"><h4>Advisor style</h4>
-      <div class="seg seg-prompt"><button type="button" data-prompt="v2">Coach</button><button type="button" data-prompt="v1">Classic</button></div>
-      <div class="hint">Coach is the advisor at your side: it reads the deck, then asks where you want it to go. Classic is the earlier, more review-style advisor.</div></div>
+      <div class="seg seg-prompt"><button type="button" data-prompt="v3">Short</button><button type="button" data-prompt="v2">Coach</button><button type="button" data-prompt="v1">Classic</button></div>
+      <div class="hint">Short judges each card by what it does in your deck, from a one-page brief. Coach and Classic are the earlier, longer versions.</div></div>
     <div class="row"><div class="hint set-ai">Drag the line between the chat and the deck to resize them.</div>
       <button type="button" class="reset" id="setReset">Reset layout</button></div>
     <div class="row set-ai" id="setProfileRow" hidden><h4>Memory</h4>
@@ -5440,18 +5274,22 @@ applyPrefs();
     const avail = cardsEl.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     card.max = Math.max(150, Math.min(600, Math.floor(avail / 5) * 5));
     card.value = Math.min(prefs.cardMin, card.max);
+    pop.querySelectorAll('.seg button[data-theme-pick]').forEach(b => b.classList.toggle('on', prefs.theme === b.dataset.themePick));
     pop.querySelectorAll('.seg button[data-serif]').forEach(b => b.classList.toggle('on', !!prefs.proseSerif === (b.dataset.serif === '1')));
-    pop.querySelectorAll('.seg button[data-prompt]').forEach(b => b.classList.toggle('on', (prefs.promptVariant || 'v2') === b.dataset.prompt));
+    pop.querySelectorAll('.seg button[data-prompt]').forEach(b => b.classList.toggle('on', (prefs.promptVariant || 'v3') === b.dataset.prompt));
   };
   card.addEventListener('input', () => { prefs.cardMin = Number(card.value); applyPrefs(); });
   card.addEventListener('change', savePrefs);
+  pop.querySelectorAll('.seg button[data-theme-pick]').forEach(b => b.addEventListener('click', () => {
+    prefs.theme = b.dataset.themePick; savePrefs(); applyTheme(); paint();  // applyTheme (head) reads the saved prefs
+  }));
   pop.querySelectorAll('.seg button[data-serif]').forEach(b => b.addEventListener('click', () => {
     prefs.proseSerif = b.dataset.serif === '1'; applyPrefs(); savePrefs(); paint();
   }));
   pop.querySelectorAll('.seg button[data-prompt]').forEach(b => b.addEventListener('click', () => {
-    prefs.promptVariant = b.dataset.prompt === 'v2' ? null : b.dataset.prompt; savePrefs(); paint();  // Coach = the server default
+    prefs.promptVariant = b.dataset.prompt === 'v3' ? null : b.dataset.prompt; savePrefs(); paint();  // Short = the server default
   }));
-  pop.querySelector('#setReset').addEventListener('click', () => { prefs = { ...PREF_DEFAULTS }; applyPrefs(); savePrefs(); paint(); });
+  pop.querySelector('#setReset').addEventListener('click', () => { prefs = { ...PREF_DEFAULTS, theme: prefs.theme }; applyPrefs(); savePrefs(); paint(); });
   pop.querySelector('#setTour').addEventListener('click', () => { pop.hidden = true; openWelcome(); });
   pop.querySelector('#setProfile').addEventListener('click', () => { pop.hidden = true; openProfile(); });
   btn.addEventListener('click', (e) => { e.stopPropagation(); paint(); pop.hidden = !pop.hidden; });
@@ -5625,7 +5463,7 @@ const TOUR_STEPS = [
   [['#sidebar', '#sidebarToggle'], 'Your chats',
    'Each chat keeps its own deck. Start a new chat for each deck you work on; they are saved for next time.'],
   [['#settingsBtn'], 'Make it yours',
-   'Card size and chat font live here - and so does this tour, if you want it again.'],
+   'Dark mode, card size and chat font live here - and so does this tour, if you want it again.'],
 ];
 function visibleEl(sels) {
   for (const s of sels) {

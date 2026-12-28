@@ -6,6 +6,20 @@
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f1e8cf' stroke='%23d2c39c' stroke-width='2'/%3E%3Cpath d='M25 9h14M28 9v15L15 46a6 6 0 0 0 5 9h24a6 6 0 0 0 5-9L36 24V9' fill='none' stroke='%234a1d87' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M19.5 41h25L49 48.5A4 4 0 0 1 45.5 54h-27A4 4 0 0 1 15 48.5z' fill='%234a1d87'/%3E%3C/svg%3E" />
 <title>Admin · Brew Bot</title>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=IM+Fell+English&family=Karla:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+// Light / Dark / Auto (the app's ⚙ menu), set before the first paint so a dark page never flashes light.
+(function () {
+  const device = matchMedia('(prefers-color-scheme: dark)');
+  window.applyTheme = function () {
+    let t = 'light';
+    try { t = JSON.parse(localStorage.getItem('brewbot_prefs_v1') || '{}').theme || 'light'; } catch (e) {}
+    document.documentElement.dataset.theme = t === 'dark' || (t === 'auto' && device.matches) ? 'dark' : 'light';
+  };
+  applyTheme();
+  device.addEventListener('change', applyTheme);
+  window.addEventListener('storage', applyTheme);  // changed in another tab
+})();
+</script>
 <style>
   :root {
     --bg: #ead9b2; --panel: #f0e3c0; --panel-2: #e4d1a4; --border: #c4a674;
@@ -72,6 +86,14 @@
   label.chk { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
   button.small { font: inherit; font-size: 12.5px; padding: 4px 10px; background: var(--panel-2); color: var(--text);
     border: 1.5px solid var(--ink-line); border-radius: var(--radius); box-shadow: 2px 2px 0 var(--ink-line); cursor: pointer; }
+  /* Dark mode (matches the app's; see index.html) */
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #17120d; --panel: #211a13; --panel-2: #2e251b; --border: #4d3e2c;
+    --text: #e6d8b9; --muted: #b3a07e; --ink-line: #7a6344; --ink-strong: #f5e9cb;
+    --accent: #b99df2; --on-accent: #1c1230;
+    --accent-tint: rgba(185, 157, 242, .14); --danger: #f09a8f; --ok: #8fcd9d;
+  }
 </style>
 </head>
 <body>

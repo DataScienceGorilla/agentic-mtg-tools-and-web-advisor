@@ -51,9 +51,10 @@ HOOKS = [
         "title": "Creatures put onto the battlefield attacking",
         "pattern": r"tapped and attacking|onto the battlefield attacking|enters? (?:the battlefield )?attacking",
         "rules": ["508.4"],
-        "note": "These were never DECLARED as attackers: 'whenever a creature attacks' triggers don't fire for "
-                "them and attack costs (Ghostly Prison) don't apply. Triggers on 'whenever you attack' fire "
-                "from the declared attackers.",
+        "note": "These were never DECLARED as attackers: 'whenever a creature attacks' and 'whenever one or more "
+                "creatures attack' triggers don't see them the turn they arrive, and attack costs (Ghostly Prison) "
+                "don't apply. If they survive, they can attack normally on later turns. Triggers on 'whenever you "
+                "attack' fire from the declared attackers.",
     },
 ]
 for _h in HOOKS:
