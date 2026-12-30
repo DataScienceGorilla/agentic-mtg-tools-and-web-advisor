@@ -794,6 +794,56 @@ class BuilderMode(unittest.TestCase):
         advisor_app._login_fails.clear()
 
 
+class ChangePassword(unittest.TestCase):
+    """Players change their own password; .env logins and wrong current passwords can't."""
+
+    def setUp(self):
+        from starlette.testclient import TestClient
+        self.client = lambda: TestClient(advisor_app.app, base_url="https://testserver")
+        advisor_app._login_fails.clear()
+        advisor_app.accounts.create("PwTest", "old-pass")
+        self.addCleanup(advisor_app._login_fails.clear)
+        self.addCleanup(advisor_app.accounts.remove, "PwTest")
+
+    def _login(self, user, password):
+        c = self.client()
+        r = c.post("/login", data={"username": user, "password": password}, follow_redirects=False)
+        return c, r.headers["location"] == "/"
+
+    def _change(self, c, current="old-pass", new="new-pass", confirm=None):
+        return c.post("/me/password", json={"current": current, "new": new,
+                                            "confirm": new if confirm is None else confirm})
+
+    def test_change(self):
+        c, ok = self._login("PwTest", "old-pass")
+        self.assertTrue(ok)
+        self.assertTrue(c.get("/me").json()["can_change_password"])
+        self.assertEqual(self._change(c).status_code, 200)
+        self.assertFalse(self._login("PwTest", "old-pass")[1])
+        self.assertTrue(self._login("PwTest", "new-pass")[1])
+
+    def test_rejected_changes_keep_the_old_password(self):
+        c, _ = self._login("PwTest", "old-pass")
+        self.assertEqual(self._change(c, new="short").status_code, 400)
+        self.assertEqual(self._change(c, confirm="different").status_code, 400)
+        self.assertEqual(self._change(c, current="wrong").status_code, 403)
+        self.assertEqual(c.post("/me/password", content=b"junk").status_code, 400)
+        self.assertTrue(self._login("PwTest", "old-pass")[1])
+
+    def test_guessing_hits_the_login_brake(self):
+        from unittest import mock
+        c, _ = self._login("PwTest", "old-pass")
+        with mock.patch.object(advisor_app, "LOGIN_MAX_FAILS", 1):
+            self.assertEqual(self._change(c, current="wrong").status_code, 403)
+            self.assertEqual(self._change(c).status_code, 429)  # even with the right one
+
+    def test_who_can(self):
+        self.assertEqual(self._change(self.client()).status_code, 401)
+        c, _ = self._login("regtest", "regtest-pass")  # an .env login
+        self.assertFalse(c.get("/me").json()["can_change_password"])
+        self.assertEqual(self._change(c).status_code, 404)
+
+
 class BackendFixesDina(unittest.TestCase):
     """Fixes from a long live session: the profile learner never slices
     the profile, the colour check is time-bounded, the advisor knows the Goldfish report."""

@@ -2852,7 +2852,43 @@ async def me(request: Request, _: None = Depends(require_auth)):
     user = request.session.get("user")
     onboarded = bool(_load_user_prefs().get(user.lower(), {}).get("onboarded")) if user else None
     return {"user": user, "auth": AUTH_ENABLED, "admin": _is_admin(request), "onboarded": onboarded,
-            "builder": _builder_only(request)}
+            "builder": _builder_only(request), "can_change_password": _own_password(user)}
+
+
+def _own_password(user) -> bool:
+    """Can this player change their password here? .env logins can't: theirs lives in .env."""
+    return bool(AUTH_ENABLED and user) and user not in ACCOUNTS and accounts.exists(user)
+
+
+@app.post("/me/password")
+async def me_password(request: Request, _: None = Depends(require_auth)):
+    """Change your own password. Body: {"current": str, "new": str, "confirm": str}. Wrong current
+    passwords count toward the login brake, so an open session can't be used to guess it."""
+    user = request.session.get("user")
+    if not _own_password(user):
+        raise HTTPException(status_code=404)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    current, new, confirm = (str(body.get(k) or "") for k in ("current", "new", "confirm"))
+    if len(new) < accounts.MIN_PASSWORD:
+        return JSONResponse({"error": f"The new password needs at least {accounts.MIN_PASSWORD} characters."},
+                            status_code=400)
+    if new != confirm:
+        return JSONResponse({"error": "The new passwords don't match."}, status_code=400)
+    client, fails, first, blocked = _login_attempts_blocked(request)
+    if blocked:
+        return JSONResponse({"error": "Too many wrong tries - wait 15 minutes."}, status_code=429)
+    if not await asyncio.to_thread(accounts.change_password, user, current, new):
+        _login_fails[client] = (fails + 1, first or time.time())
+        log_activity(f"password change FAILED user={user!r} client={client}")
+        await asyncio.sleep(1)
+        return JSONResponse({"error": "Your current password is wrong."}, status_code=403)
+    _login_fails.pop(client, None)
+    log_activity(f"password changed user={user!r}")
+    return {"ok": True}
 
 
 @app.post("/me/onboarded")

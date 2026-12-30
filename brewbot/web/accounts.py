@@ -127,6 +127,20 @@ def reset_password(username: str, password: str) -> bool:
     return True
 
 
+def change_password(username: str, current: str, new: str) -> bool:
+    """The player's own change: False if `current` is wrong (or there's no such account)."""
+    with _lock:
+        data = _load()
+        acct = data.get((username or "").lower())
+        if not acct or not _verify(current or "", acct["pw"]):
+            return False
+        if len(new or "") < MIN_PASSWORD:
+            raise AccountError("weak")
+        acct["pw"] = _hash(new)
+        _save(data)
+    return True
+
+
 def _cli(argv: list[str]) -> int:
     cmd = argv[1] if len(argv) > 1 else "list"
     if cmd == "list":

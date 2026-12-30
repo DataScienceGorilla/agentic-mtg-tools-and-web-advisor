@@ -5270,6 +5270,8 @@ applyPrefs();
       <div class="hint">Short judges each card by what it does in your deck, from a one-page brief. Coach and Classic are the earlier, longer versions.</div></div>
     <div class="row"><div class="hint set-ai">Drag the line between the chat and the deck to resize them.</div>
       <button type="button" class="reset" id="setReset">Reset layout</button></div>
+    <div class="row" id="setPasswordRow" hidden><h4>Account</h4>
+      <button type="button" class="reset" id="setPassword">Change password</button></div>
     <div class="row set-ai" id="setProfileRow" hidden><h4>Memory</h4>
       <button type="button" class="reset" id="setProfile">What Brew Bot remembers about you</button></div>
     <div class="row set-ai" style="margin-bottom:0"><h4>New here?</h4>
@@ -5300,6 +5302,8 @@ applyPrefs();
   }));
   pop.querySelector('#setReset').addEventListener('click', () => { prefs = { ...PREF_DEFAULTS, theme: prefs.theme }; applyPrefs(); savePrefs(); paint(); });
   pop.querySelector('#setTour').addEventListener('click', () => { pop.hidden = true; openWelcome(); });
+  pop.querySelector('#setPassword').addEventListener('click', () => { pop.hidden = true; openPassword(); });
+  mePromise.then(me => { pop.querySelector('#setPasswordRow').hidden = !(me && me.can_change_password); });
   pop.querySelector('#setProfile').addEventListener('click', () => { pop.hidden = true; openProfile(); });
   btn.addEventListener('click', (e) => { e.stopPropagation(); paint(); pop.hidden = !pop.hidden; });
   document.addEventListener('click', (e) => { if (!pop.hidden && !pop.contains(e.target) && e.target !== btn) pop.hidden = true; });
@@ -5633,6 +5637,42 @@ function openBuilderLock() {
     } catch (e2) { err.textContent = "Couldn't reach the server."; }
   };
   (pw || el.querySelector(".primary")).focus();
+}
+// Change your own password (gear > Account). Only for accounts made on the sign-up page.
+async function openPassword() {
+  const me = await mePromise;
+  if (!me || document.querySelector('.pw-modal')) return;
+  const { el, close } = modalShell('pw-modal', `<form class="in-inner" style="max-width:420px" role="dialog" aria-modal="true" aria-labelledby="pwTitle">
+    <h2 class="in-title" id="pwTitle">Change password</h2>
+    <input type="text" name="username" autocomplete="username" hidden>
+    <input type="password" class="bl-input" name="current" autocomplete="current-password" required placeholder="Current password" aria-label="Current password">
+    <input type="password" class="bl-input" name="new" autocomplete="new-password" required placeholder="New password (at least 6 characters)" aria-label="New password, at least 6 characters">
+    <input type="password" class="bl-input" name="confirm" autocomplete="new-password" required placeholder="New password again" aria-label="New password again">
+    <div class="bl-err" role="alert"></div>
+    <div class="in-actions"><button type="button" class="bl-cancel">Cancel</button>
+      <button type="submit" class="primary">Change password</button></div></form>`);
+  const form = el.querySelector('form'), err = el.querySelector('.bl-err'), go = el.querySelector('.primary');
+  const field = (n) => form.querySelector(`[name=${n}]`);
+  field('username').value = me.user;  // so password managers update the right login
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    err.textContent = '';
+    go.disabled = true;
+    try {
+      const r = await fetch('/me/password', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current: field('current').value, new: field('new').value, confirm: field('confirm').value }) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        err.textContent = data.error || "That didn't work.";
+        field(r.status === 400 ? 'new' : 'current').select();
+        return;
+      }
+      close();
+      showToast('Password changed');
+    } catch (e2) { err.textContent = "Couldn't reach the server."; }
+    finally { go.disabled = false; }
+  };
+  field('current').focus();
 }
 (function initBuilderTrigger() {
   const title = document.querySelector('header h1');
