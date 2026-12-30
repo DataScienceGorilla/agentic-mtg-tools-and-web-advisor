@@ -193,6 +193,18 @@ def _load(deck: dict) -> list[tuple[str, Deck]]:
     return [(n, d) for n, d in out if d.ok]
 
 
+_EARLY = re.compile(r"\bturn (?:one|two|three|four|five|six|[1-7])\b|\bt[1-7]\b|as soon as|\basap\b|\bearl(?:y|ier|iest)\b"
+                    r"|\bquick|\bfast|on curve|on time|\bramp|too slow|\bget \w+ out\b", re.I)
+_NOT_EARLY = re.compile(r"\b(?:not|never|no|without|late|later)\b|(?:do|does|did|wo|ca|is)n['\u2019]?t\b", re.I)
+
+
+def wants_early(*said) -> bool:
+    """True when the player says they want the commander or their mana early. Many decks don't, and the odds on
+    their own read as a problem to fix: Bard, a late-game deck, was offered four ramp cards twice in a row."""
+    return any(_EARLY.search(part) and not _NOT_EARLY.search(part)
+               for text in said for part in re.split(r"[.!?;,\n]+", str(text or "")))
+
+
 def _pct(odds: dict) -> str:
     return ", ".join(f"turn {t} {p:.0%}" for t, p in odds.items())
 

@@ -95,6 +95,9 @@
   .bubble strong { color: var(--ink-strong); }
   .bubble code { background: var(--code-bg); padding: 1px 5px; border-radius: var(--radius); font-size: 13px; }
   .bubble ul, .bubble ol { margin: var(--s2) 0; padding-left: 22px; }
+  .bubble .tablewrap { overflow-x: auto; margin: var(--s2) 0; }
+  .bubble table { border-collapse: collapse; }
+  .bubble th, .bubble td { text-align: left; vertical-align: top; padding: 5px 14px 5px 0; border-bottom: 1px solid var(--border); }
   .bubble li { margin: 3px 0; }
   .bubble a { color: var(--accent-2); }
 
@@ -4663,6 +4666,12 @@ function renderMarkdown(raw) {
     const items = block.trim().split(/\n/).map(l => l.replace(/^\d+\.\s+/, '')).map(li => `<li>${li}</li>`).join('');
     return `<ol>${items}</ol>`;
   });
+  // tables: a header row, a |---| row, then the rows (a table still streaming in shows what it has)
+  t = t.replace(/^[ \t]*\|.+\|[ \t]*\n[ \t]*\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*(?:\n[ \t]*\|.+\|[ \t]*(?=\n|$))*/gm, (block) => {
+    const rows = block.trim().split('\n').map(l => l.trim().slice(1, -1).split('|').map(c => c.trim()));
+    const row = (cells, tag) => `<tr>${cells.map(c => `<${tag}>${c}</${tag}>`).join('')}</tr>`;
+    return `<div class="tablewrap"><table><thead>${row(rows[0], 'th')}</thead><tbody>${rows.slice(2).map(r => row(r, 'td')).join('')}</tbody></table></div>`;
+  });
   // card chips [[Name]]
   t = t.replace(/\[\[([^\]]+)\]\]/g, (_, name) => {
     const clean = name.trim();
@@ -4671,7 +4680,7 @@ function renderMarkdown(raw) {
   // paragraphs / line breaks
   t = t.replace(/\n{2,}/g, '<br><br>').replace(/\n/g, '<br>');
   // headings and lists bring their own spacing - drop the blank lines around them
-  t = t.replace(/(<br>)+(<h3>|<ul>|<ol>)/g, '$2').replace(/(<\/h3>|<\/ul>|<\/ol>)(<br>)+/g, '$1');
+  t = t.replace(/(<br>)+(<h3>|<ul>|<ol>|<div class="tablewrap">)/g, '$2').replace(/(<\/h3>|<\/ul>|<\/ol>|<\/table><\/div>)(<br>)+/g, '$1');
   return t;
 }
 

@@ -1542,6 +1542,34 @@ def _cut_options(item: dict, options: list, cut_card, refused_before: list | Non
     return None
 
 
+# The cards go on screen before the model has written a word, and it then refers to them as if the player knew why.
+_WHY_FIRST = (" The player has read nothing from you yet except these cards. Start your message with why: how these "
+              "changes help the way this deck wins (the player's gameplan, if they gave one) and what in the deck shows it.")
+
+
+def _plan_words(deck: dict | None) -> list:
+    """What the player wrote in this deck's brief, in their own words."""
+    intake = (deck or {}).get("intake") or {}
+    return [intake.get("plan"), intake.get("notes")]
+
+
+def _said_something(parts: list) -> bool:
+    """True when the answer text kept so far is more than the identity marker or a one-line lead-in."""
+    return len(re.sub(r"%%IDENTITY:\w*%%", "", " ".join(parts)).strip()) > 150
+
+
+def _with_first_cuts(items: list) -> list:
+    """The proposals with an undecided cut settled on the first one offered that no other proposal took, for the odds."""
+    used, out = {p["cut"] for p in items if p.get("cut")}, []
+    for p in items:
+        if p.get("options") and not p.get("cut"):
+            cuts = [o["cut"] for o in p["options"]]
+            p = {**p, "cut": next((c for c in cuts if c not in used), cuts[0])}
+            used.add(p["cut"])
+        out.append(p)
+    return out
+
+
 def _what_changes(p: dict) -> str:
     """'cut X / add Y', or the add with the cuts offered for it while none is picked."""
     add = p.get("add") or ""
@@ -2123,7 +2151,7 @@ async def _deck_context(deck, short: bool = False) -> tuple[str, str, str | None
         lines = [ln.replace(" (see SYSTEMS & OVERLAP)", "") for ln in lines]
         details = prompt_v3.trim_details(details)
         lines += deck_facts.commander_lines(cmdrs, details)
-        if not _building(deck):
+        if not _building(deck) and mana_facts.wants_early(*_plan_words(deck)):
             try:
                 lines += await asyncio.to_thread(mana_facts.deck_lines, await _fresh_mana_deck(deck))
             except Exception as e:  # noqa: BLE001 - an extra; never break the turn
@@ -2392,17 +2420,19 @@ async def agent_stream(session_id: str, messages: list, model: str = REVIEW_MODE
                              "Don't repeat them as a list - refer to them briefly; the player decides in the panel "
                              "BELOW your message (say 'below', never 'above')."
                              if shown else "Nothing was shown.")
+                            + (_WHY_FIRST if shown and not _said_something(kept_parts) else "")
                             + (f" REFUSED (not shown): {'; '.join(refused)}. Fix or drop these." if refused else ""))
-                        settled = [p for p in proposals_shown if not p.get("options")]  # no cut picked yet = no odds
-                        if short and shown and settled:
+                        if short and shown and mana_facts.wants_early(player_message, *_plan_words(deck)):
                             try:
                                 effect = await asyncio.to_thread(mana_facts.swap_note, await _fresh_mana_deck(deck),
-                                                                  settled)
+                                                                  _with_first_cuts(proposals_shown))
                             except Exception as e:  # noqa: BLE001
                                 effect = ""
                                 log_activity(f"MANA swap failed: {str(e)[:200]}")
                             if effect:
-                                ui_results[block.id] += (f" If they accept them all, {effect}. If that matters to what "
+                                picks = " with the first cut you offered for each" if any(
+                                    p.get("options") for p in proposals_shown) else ""
+                                ui_results[block.id] += (f" If they accept them all{picks}, {effect}. If that matters to what "
                                                          "this player wants, tell them the numbers.")
                         log_activity(f"PROPOSE sid={session_id[:8]} shown={len(shown)} refused={len(refused)}"
                                      + (f" ({'; '.join(refused)})" if refused else "")
@@ -4120,6 +4150,20 @@ def _oracle_block(c: dict) -> str:
     return f"{c.get('name')} {c.get('mana_cost') or ''} - {c.get('type_line') or ''}: {text}"
 
 
+def _wrong_speed(text: str, cards: list) -> list:
+    """[(card name, sentence)] for each sentence that calls one of these sorceries instant speed.
+    Sorceries only: a permanent's abilities can really work at instant speed."""
+    slow = [c.get("name", "") for c in cards
+            if set(re.findall(r"Instant|Sorcery|Creature|Artifact|Enchantment|Planeswalker|Land|Battle",
+                              c.get("type_line") or "")) == {"Sorcery"}
+            and not re.search(r"\bflash\b|as though it had flash|any time you could cast an instant", _oracle_block(c), re.I)]
+    out = []
+    for sent in re.split(r"(?<=[.!?])\s+", text or ""):
+        if re.search(r"\binstant[- ]speed", sent, re.I) and not re.search(r"\bnot\b|n't\b|\bsorcery\b", sent, re.I):
+            out += [(n, sent) for n in slow if n and n.split(" // ")[0].lower() in sent.lower()][:1]
+    return out
+
+
 @app.post("/client/error")
 async def client_error(request: Request):
     """A script error in someone's browser, logged so a hang or a dead button can be traced
@@ -4193,6 +4237,16 @@ async def proposal_reconsider(request: Request, _: None = Depends(require_ai)):
             except json.JSONDecodeError:
                 got = None
                 break
+            wrong = _wrong_speed(got.get("answer"), cards)
+            if wrong and not attempt:
+                log_activity(f"RECONSIDER wrong speed, asked again: {wrong[0][1][:200]}")
+                messages += [{"role": "assistant", "content": text},
+                             {"role": "user", "content": f"{wrong[0][0]} is a sorcery: it can only be cast in your own "
+                              "main phase, so it isn't instant speed in any sense. Answer again without that claim, and "
+                              "change your verdict if it rested on it."}]
+                continue
+            for _, sent in wrong:  # said it twice: the player doesn't see that sentence
+                got["answer"] = got["answer"].replace(sent, "").strip()
             if got.get("verdict") != "replace":
                 break
             shown, refused = await _validate_proposals(

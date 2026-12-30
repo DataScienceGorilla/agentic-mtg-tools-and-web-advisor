@@ -13,8 +13,10 @@ import os
 import re
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
@@ -156,7 +158,7 @@ class SystemPrompt(unittest.TestCase):
         tpl = {"targets": {"ramp": 10}, "have": {"ramp": 14}}
         self.assertIn("cutting down", prompt_v2.situation_block(deck, tpl))
         short = prompt_v3.situation_block(deck, tpl, "", [])
-        self.assertIn("ramp 14 (target 10)", short)
+        self.assertIn("ramp 14 (typical 10)", short)
         self.assertNotIn("crowded", short)
 
 
@@ -1033,6 +1035,91 @@ class DeckRead(unittest.TestCase):
         page = next(p for p in (paths.PAGES / "index.dev.html", paths.PAGES / "index.html") if p.exists()).read_text(encoding="utf-8")
         chat = page[page.index("function deckForChat("):page.index("function deckSnapshot(")]
         self.assertNotIn("read:", chat)  # an unconfirmed read must not reach the advisor
+
+
+class SaysWhyFirst(unittest.TestCase):
+    """Bard, live: "I put the four ramp swaps below" with no word on why ramp."""
+    def test_only_when_nothing_was_written_yet(self):
+        self.assertFalse(advisor_app._said_something([]))
+        self.assertFalse(advisor_app._said_something(["%%IDENTITY:WU%%\n\nHere are four swaps."]))
+        self.assertTrue(advisor_app._said_something(["Bard costs six and comes down on turn five a third of the time. " * 4]))
+
+    def test_odds_use_the_first_free_cut(self):
+        items = [{"add": "A", "cut": "X"}, {"add": "B", "options": [{"cut": "X"}, {"cut": "Y"}]},
+                 {"add": "C", "options": [{"cut": "Y"}]}, {"add": "D"}]
+        self.assertEqual([p.get("cut") for p in advisor_app._with_first_cuts(items)], ["X", "Y", "Y", None])
+        self.assertNotIn("cut", items[1])  # what the player sees is unchanged
+
+
+class SorceryIsNotInstantSpeed(unittest.TestCase):
+    """The advisor kept Requisition Raid as "instant-speed-adjacent". It's a sorcery."""
+    RAID = {"name": "Requisition Raid", "mana_cost": "{W}", "type_line": "Sorcery",
+            "oracle_text": "Spree. + {1} - Destroy target artifact."}
+    SAID = ("Fair point. Requisition Raid is cheap, instant-speed-adjacent flexibility for a control deck, and its "
+            "counter mode is a real token payoff. I'll keep it in.")
+
+    def test_flags_only_real_mistakes(self):
+        f = advisor_app._wrong_speed
+        self.assertEqual([n for n, _ in f(self.SAID, [self.RAID])], ["Requisition Raid"])
+        self.assertEqual(f("Requisition Raid isn't instant speed, but it's cheap.", [self.RAID]), [])
+        self.assertEqual(f("Requisition Raid is cheap. Counterspell gives you instant-speed answers.", [self.RAID]), [])
+        for tl in ("Instant", "Artifact", "Instant // Sorcery"):
+            self.assertEqual(f(self.SAID, [{**self.RAID, "type_line": tl}]), [], tl)
+
+    def _run(self, answers):
+        sent, left = [], list(answers)
+
+        async def create(**kw):
+            sent.append(list(kw["messages"]))
+            body = json.dumps({"verdict": "withdraw", "answer": left.pop(0), "new_cut": "", "new_add": "", "new_reason": ""})
+            return types.SimpleNamespace(usage=types.SimpleNamespace(input_tokens=1, output_tokens=1),
+                                         content=[types.SimpleNamespace(type="text", text=body)])
+
+        async def full(entries):
+            return [(self.RAID, 1)]
+
+        async def ctx(deck, short=False):
+            return "DECK", "", None
+
+        async def words(*a):
+            return ""
+
+        class Req:
+            async def json(self):
+                return {"deck": {"cards": [{"name": "Requisition Raid", "qty": 1}], "commander": []},
+                        "proposal": {"cut": "Requisition Raid"}, "note": "I like all three modes"}
+        client = types.SimpleNamespace(messages=types.SimpleNamespace(create=create))
+        with mock.patch.multiple(advisor_app, aclient=client, _full_cards=full, _deck_context=ctx, _earlier_words=words,
+                                 _session_user=lambda r: None, log_activity=lambda *a: None):
+            out = asyncio.run(advisor_app.proposal_reconsider(Req(), None))
+        return json.loads(out.body), sent
+
+    def test_asks_again_and_shows_the_corrected_answer(self):
+        out, sent = self._run([self.SAID, "Fair point. It's cheap and flexible."])
+        self.assertEqual(len(sent), 2)
+        self.assertIn("is a sorcery", sent[1][-1]["content"])
+        self.assertEqual(out, {"verdict": "withdraw", "answer": "Fair point. It's cheap and flexible."})
+
+    def test_said_twice_never_reaches_the_player(self):
+        out, sent = self._run([self.SAID, self.SAID])
+        self.assertEqual(len(sent), 2)
+        self.assertNotIn("instant", out["answer"])
+
+    def test_a_right_answer_costs_one_call(self):
+        self.assertEqual(len(self._run(["Fair point. It's cheap."])[1]), 1)
+
+
+class CommanderOddsOnlyWhenWanted(unittest.TestCase):
+    """Bard, live: a deck that wins late got ramp swaps because the odds of an early commander were in its context."""
+    def test_reads_the_players_words(self):
+        from brewbot.analysis.mana_facts import wants_early
+        for yes in ("Get Ygra out and loop foods.", "for job 1 I want 2 of them by turn 3",
+                    "assemble niv mizzet and curiosity as soon as possible", "It feels too slow", "do I need more ramp?"):
+            self.assertTrue(wants_early(yes), yes)
+        for no in ("", None, "Bard wants to stretch the game late so my force multipliers can land producing immense card draw.",
+                   "the deck doesn't need my commander on turn 4, 5, nor 6", "I don\u2019t need him early",
+                   "https://archidekt.com/decks/26747661/bard_hates_when_you_play_the_game"):
+            self.assertFalse(wants_early(no), no)
 
 
 class RulesNotesOnBatches(unittest.TestCase):

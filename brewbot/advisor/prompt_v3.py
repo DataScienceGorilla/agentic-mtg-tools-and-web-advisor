@@ -35,8 +35,9 @@ def situation_block(deck: dict | None, template: dict | None, note: str = "", re
     t = template if isinstance(template, dict) else {}
     want, have = t.get("targets") or {}, t.get("have") or {}
     if (deck or {}).get("cards"):
-        rows = [f"{k} {prompt_v2._num(have.get(k))} (target {prompt_v2._num(want.get(k))})"
+        rows = [f"{k} {prompt_v2._num(have.get(k))} (typical {prompt_v2._num(want.get(k))})"
                 for k in ("lands", "ramp", "draw", "interaction") if k in want]
         if rows:
-            out.append("- Counts on their deck panel: " + ", ".join(rows) + ".")
+            out.append("- Counts on their deck panel: " + ", ".join(rows) + ". Typical is a general template, not a goal "
+                       "the player set: their gameplan decides.")
     return "\n".join(out + refusals.lines(refused or []))
